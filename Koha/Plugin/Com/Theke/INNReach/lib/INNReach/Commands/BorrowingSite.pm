@@ -166,10 +166,23 @@ sub item_in_transit {
                     }
                 );
 
-                INNReach::Ill::RequestFailed->throw(
-                    method   => 'item_in_transit',
-                    response => $response
-                ) unless $response->is_success;
+                unless ( $response->is_success ) {
+
+                    # Auto-recover: central has already moved past this state
+                    # If ITEM IN TRANSIT is not in the allowed list, central already processed it.
+                    my $allowed = $response->headers->header('X-IR-Allowed-Circulation') // '';
+                    if ( $allowed && $allowed !~ /ITEM IN TRANSIT/i ) {
+                        warn sprintf(
+                            "[innreach] [ill_req=%s]\titem_in_transit rejected by central (stale state), marking as in transit locally. Allowed: %s",
+                            $request->id, $allowed
+                        );
+                    } else {
+                        INNReach::Ill::RequestFailed->throw(
+                            method   => 'item_in_transit',
+                            response => $response
+                        );
+                    }
+                }
             }
 
             # Return the item first

@@ -39,3 +39,6 @@ inc/
 # Project files
 .vstags
 node_modules
+
+# VSCode
+*code-workspace
