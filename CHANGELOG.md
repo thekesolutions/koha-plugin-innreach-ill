@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#27] `sync_item_statuses.pl` now honours `--where`, to only sync contributed items matching conditions on `items` columns
 
 ### Fixed
+- [#30] `require_patron_auth: true` is honoured again. It was ignored since the switch to `YAML::XS`, so patrons were never asked for their passcode. **Sites with `require_patron_auth: true` will start requiring it after upgrading.**
 - The configuration no longer fails to load when a central server has no `local_to_central_patron_type` mapping
 - The configuration page no longer errors out on unparseable YAML, so it can be fixed from the YAML editor
 - [#26] The YAML editor works again: since the configuration page moved to Koha's plugin wrapper, its script ran before jQuery was loaded, so it was a plain 200-row text box. It now has line numbers, YAML highlighting and error markers, and a fixed height that scrolls

@@ -17,7 +17,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 1;
+use Test::More tests => 2;
 use Test::Mojo;
 
 use Koha::Database;
@@ -171,6 +171,119 @@ subtest 'verifypatron() nonLocalLoans tests' => sub {
 
         $schema->storage->txn_rollback;
     };
+};
+
+subtest 'verifypatron() require_patron_auth tests' => sub {
+    plan tests => 15;
+
+    $schema->storage->txn_begin;
+
+    my $centralCode = 'd2ir';
+    my $password    = 'thePassword123';
+    my $user        = add_superlibrarian($password);
+    my $userid      = $user->userid;
+
+    my $library  = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $itemtype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    my $plugin = t::lib::Mocks::INNReach->new(
+        {
+            library  => $library,
+            category => $category,
+            itemtype => $itemtype,
+            config   => { $centralCode => { require_patron_auth => 'PLACEHOLDER' } },
+        }
+    );
+    my $yaml = $plugin->retrieve_data('configuration');
+
+    # Store the setting exactly as written in the YAML, so it goes through YAML::XS
+    my $set_require_patron_auth = sub {
+        my ($raw) = @_;
+        my $config = $yaml;
+        if ( defined $raw ) {
+            $config =~ s/^(\s*require_patron_auth:).*$/$1 $raw/m;
+        } else {
+            $config =~ s/^\s*require_patron_auth:.*\n//m;
+        }
+        $plugin->store_data( { configuration => $config } );
+    };
+
+    my $patron = $builder->build_object(
+        {
+            class => 'Koha::Patrons',
+            value => {
+                categorycode => $category->categorycode,
+                branchcode   => $library->branchcode,
+            }
+        }
+    );
+    $patron->set_password( { password => 'patronPass123', skip_validation => 1 } );
+
+    my $verify = sub {
+        my ($passcode) = @_;
+        my $params = {
+            visiblePatronId  => $patron->cardnumber,
+            patronAgencyCode => 'test2',
+            patronName       => 'Test Patron',
+            ( defined $passcode ? ( passcode => $passcode ) : () ),
+        };
+        return $t->post_ok( "//$userid:$password\@/api/v1/contrib/innreach/v2/circ/verifypatron" =>
+                { 'X-From-Code' => $centralCode } => json => $params )->tx->res;
+    };
+
+    # post_ok counts as a test on each request
+    subtest 'Passcode required when enabled' => sub {
+        plan tests => 2 * 5;
+
+        foreach my $raw ( 'true', q{'true'} ) {
+            $set_require_patron_auth->($raw);
+            my $res = $verify->();
+            is( $res->code, 403, "require_patron_auth: $raw, no passcode: 403" );
+            is(
+                $res->json->{reason}, 'Patron authentication required, passcode not supplied',
+                "require_patron_auth: $raw, reason"
+            );
+            is( $verify->('patronPass123')->json->{status}, 'ok', "require_patron_auth: $raw, right passcode: ok" );
+        }
+    };
+
+    subtest 'Wrong passcode rejected when enabled' => sub {
+        plan tests => 3;
+
+        $set_require_patron_auth->('true');
+        my $res = $verify->('wrong');
+        is( $res->json->{status}, 'error',                          'Status is error' );
+        is( $res->json->{reason}, 'Patron authentication failure.', 'Authentication failure reported' );
+    };
+
+    foreach my $raw ( 'false', q{'false'}, undef ) {
+        my $label = $raw // 'unset';
+        subtest "Passcode not required with require_patron_auth: $label" => sub {
+            plan tests => 4;
+
+            $set_require_patron_auth->($raw);
+            is( $verify->()->code,                  200,  'No passcode: 200' );
+            is( $verify->('wrong')->json->{status}, 'ok', 'Passcode not checked' );
+        };
+    }
+
+    is( Koha::Plugin::Com::Theke::INNReach::PatronsController::_config_flag(1),   1, '_config_flag(1) is true' );
+    is( Koha::Plugin::Com::Theke::INNReach::PatronsController::_config_flag(q{}), 0, '_config_flag("") is false' );
+    foreach my $raw ( 'True', 'yes', 'ON' ) {
+        is(
+            Koha::Plugin::Com::Theke::INNReach::PatronsController::_config_flag($raw), 1,
+            "_config_flag('$raw') is true"
+        );
+    }
+    foreach my $raw ( 'no', 'off', 'False', 'n', 'junk' ) {
+        is(
+            Koha::Plugin::Com::Theke::INNReach::PatronsController::_config_flag($raw), 0,
+            "_config_flag('$raw') is false"
+        );
+    }
+
+    $schema->storage->txn_rollback;
 };
 
 sub add_superlibrarian {

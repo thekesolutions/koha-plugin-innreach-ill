@@ -51,8 +51,7 @@ sub verifypatron {
     my $centralCode        = $c->req->headers->header('X-From-Code');
 
     my $configuration       = Koha::Plugin::Com::Theke::INNReach->new->configuration->{$centralCode};
-    my $require_patron_auth = $configuration->{require_patron_auth} // 'false';
-    $require_patron_auth = ( $require_patron_auth eq 'true' ) ? 1 : 0;
+    my $require_patron_auth = _config_flag( $configuration->{require_patron_auth} );
 
     if ( $require_patron_auth and !defined $passcode ) {
         return $c->render(
@@ -209,6 +208,21 @@ sub verifypatron {
 
 =head2 Internal methods
 
+=head3 _config_flag
+
+    my $enabled = _config_flag( $configuration->{some_flag} );
+
+Returns 1 if the configuration flag is set, 0 otherwise. YAML::XS reads a plain
+I<true> as 1 and I<false> as an empty string; other words (I<'true'>, I<yes>, I<off>...)
+come as strings. Only 1, I<true>, I<yes> and I<on> (any case) enable a flag, so that
+I<no>, I<off> or I<False> don't switch it on.
+
 =cut
+
+sub _config_flag {
+    my ($value) = @_;
+
+    return ( defined $value && $value =~ /^\s*(?:1|true|yes|on)\s*$/i ) ? 1 : 0;
+}
 
 1;
