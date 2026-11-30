@@ -156,6 +156,7 @@ d2ir:
     borrowing:
         automatic_item_in_transit: false
         automatic_item_receive: false
+        automatic_return_uncirculated: false
     lending:
         automatic_final_checkin: false
         automatic_item_shipped: false
@@ -202,6 +203,7 @@ d2ir:
   For exclusions you usually want an item excluded as soon as **any** condition matches, so wrap them
   in `"-or":` like in the example. Without it, only items matching every condition at once are
   excluded. The form editor offers the same choice ("all conditions" or "any condition").
+* **borrowing.automatic_return_uncirculated**: When `true`, cancelling the waiting hold on a received ILL item (the patron didn't pick it up, or the hold expired) notifies the owning site that the item is being returned uncirculated, like the *Return uncirculated* action on the ILL request, and removes the virtual record. The item still has to be sent back. Defaults to `false`.
 * **debt_blocks_holds** and **max_debt_blocks_holds**: Used on patron validation (`verifypatron`). If **debt_blocks_holds** is `true`, a patron who owes more than **max_debt_blocks_holds** is refused. They default to `true` and `100`.
 * **expiration_blocks_holds** and **restriction_blocks_holds**: Used on patron validation. When `true`, expired and restricted patrons are refused. Both default to `true`.
 

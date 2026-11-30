@@ -48,7 +48,7 @@ and processed without issues.
 
 subtest 'Background job discovery tests' => sub {
 
-    plan tests => 7;
+    plan tests => 8;
 
     $schema->storage->txn_begin;
 
@@ -67,13 +67,14 @@ subtest 'Background job discovery tests' => sub {
     my $plugin_mappings = $bg_job->plugin_types_to_classes;
     my @innreach_types = grep { /innreach/i } keys %$plugin_mappings;
 
-    is( scalar(@innreach_types), 6, 'All 6 INNReach background job types discovered' );
+    is( scalar(@innreach_types), 7, 'All 7 INNReach background job types discovered' );
 
     # Test each expected background job type
     my @expected_types = (
         'plugin_innreach_b_item_in_transit',
         'plugin_innreach_b_item_received',
         'plugin_innreach_contribute_itypes',
+        'plugin_innreach_b_return_uncirculated',
         'plugin_innreach_o_cancel_request',
         'plugin_innreach_o_final_checkin',
         'plugin_innreach_o_item_shipped'
@@ -89,7 +90,7 @@ subtest 'Background job discovery tests' => sub {
 
 subtest 'Background job worker simulation tests' => sub {
 
-    plan tests => 6; # 6 job types
+    plan tests => 7; # 7 job types
 
     $schema->storage->txn_begin;
 
@@ -149,7 +150,7 @@ subtest 'Background job worker simulation tests' => sub {
 
 subtest 'New plugin methods usage tests' => sub {
 
-    plan tests => 5;
+    plan tests => 6;
 
     $schema->storage->txn_begin;
 

@@ -377,6 +377,11 @@
                                 <label>Automatic item receive:</label>
                                 <input type="checkbox" data-key="borrowing.automatic_item_receive" data-type="bool" data-default="false"/>
                             </li>
+                            <li>
+                                <label>Automatic return uncirculated:</label>
+                                <input type="checkbox" data-key="borrowing.automatic_return_uncirculated" data-type="bool" data-default="false"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="When the waiting hold on a received item is cancelled (not picked up, or expired), notify the owning site the item is returned uncirculated." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
                         </ol>
                     </fieldset>
                     <fieldset class="rows">

@@ -91,6 +91,7 @@ sub new {
     require INNReach::BackgroundJobs::BorrowingSite::ItemInTransit;
     require INNReach::BackgroundJobs::BorrowingSite::ItemReceived;
     require INNReach::BackgroundJobs::ContributeItemTypes;
+    require INNReach::BackgroundJobs::BorrowingSite::ReturnUncirculated;
     require INNReach::BackgroundJobs::OwningSite::CancelRequest;
     require INNReach::BackgroundJobs::OwningSite::FinalCheckin;
     require INNReach::BackgroundJobs::OwningSite::ItemShipped;
@@ -1254,6 +1255,19 @@ sub after_hold_action {
                     }
                 ) if $configuration->{$central_server}->{borrowing}->{automatic_item_receive};
             }
+        } elsif ( $action eq 'cancel' ) {
+
+            # The patron didn't pick up the item: send it back uncirculated
+            if (   $req->status eq 'B_ITEM_RECEIVED'
+                && $hold->found
+                && $hold->found eq 'W' )
+            {
+                INNReach::BackgroundJobs::BorrowingSite::ReturnUncirculated->new->enqueue(
+                    {
+                        ill_request_id => $req->id,
+                    }
+                ) if $configuration->{$central_server}->{borrowing}->{automatic_return_uncirculated};
+            }
         }
     }
 
@@ -1379,12 +1393,13 @@ Plugin hook used to register new background_job types
 
 sub background_tasks {
     return {
-        b_item_in_transit => 'INNReach::BackgroundJobs::BorrowingSite::ItemInTransit',
-        b_item_received   => 'INNReach::BackgroundJobs::BorrowingSite::ItemReceived',
-        contribute_itypes => 'INNReach::BackgroundJobs::ContributeItemTypes',
-        o_cancel_request  => 'INNReach::BackgroundJobs::OwningSite::CancelRequest',
-        o_final_checkin   => 'INNReach::BackgroundJobs::OwningSite::FinalCheckin',
-        o_item_shipped    => 'INNReach::BackgroundJobs::OwningSite::ItemShipped',
+        b_item_in_transit     => 'INNReach::BackgroundJobs::BorrowingSite::ItemInTransit',
+        b_item_received       => 'INNReach::BackgroundJobs::BorrowingSite::ItemReceived',
+        b_return_uncirculated => 'INNReach::BackgroundJobs::BorrowingSite::ReturnUncirculated',
+        contribute_itypes     => 'INNReach::BackgroundJobs::ContributeItemTypes',
+        o_cancel_request      => 'INNReach::BackgroundJobs::OwningSite::CancelRequest',
+        o_final_checkin       => 'INNReach::BackgroundJobs::OwningSite::FinalCheckin',
+        o_item_shipped        => 'INNReach::BackgroundJobs::OwningSite::ItemShipped',
     };
 }
 

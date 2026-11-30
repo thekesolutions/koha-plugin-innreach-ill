@@ -24,7 +24,6 @@ use Try::Tiny qw(catch try);
 
 use Koha::Database;
 
-use C4::Biblio qw(DelBiblio);
 use C4::Reserves qw(AddReserve);
 
 use Koha::Biblios;
@@ -839,7 +838,7 @@ sub item_in_transit {
             status  => 'item_in_transit_error',
             message => "$_",
             method  => 'item_in_transit',
-            stage   => 'commit',
+            stage   => 'error',
             value   => q{},
         };
     };
@@ -855,57 +854,29 @@ sent back to them and is in transit.
 sub return_uncirculated {
     my ( $self, $params ) = @_;
 
-    my $req   = $params->{request};
-    my $attrs = $req->extended_attributes;
+    return try {
 
-    my $trackingId  = $attrs->find( { type => 'trackingId' } )->value;
-    my $centralCode = $attrs->find( { type => 'centralCode' } )->value;
+        INNReach::Commands::BorrowingSite->new( { plugin => $self->{plugin} } )
+            ->return_uncirculated( $params->{request} );
 
-    my $response = $self->{plugin}->get_ua($centralCode)->post_request(
-        {   endpoint    => "/innreach/v2/circ/returnuncirculated/$trackingId/$centralCode",
-            centralCode => $centralCode,
-        }
-    );
-
-    Koha::Database->new->schema->txn_do(
-        sub {
-            # Cleanup!
-            my $biblio = Koha::Biblios->find( $req->biblio_id );
-
-            if ($biblio) {
-                my $holds  = $biblio->holds;
-
-                # Remove hold(s)
-                while ( my $hold = $holds->next ) {
-                    $hold->cancel;
-                }
-
-                # Remove item(s)
-                my $items  = $biblio->items;
-                while ( my $item = $items->next ) {
-                    $item->safe_delete;
-                }
-
-                DelBiblio( $req->biblio_id );
-            }
-            else {
-                $self->{plugin}->innreach_warn(
-                    'Linked biblio_id (' . $req->biblio_id . ') not on the DB for ILL request (' . $req->id . ')'
-                );
-            }
-        }
-    );
-
-    $req->status('B_ITEM_RETURN_UNCIRCULATED')->store;
-
-    return {
-        error   => 0,
-        status  => q{},
-        message => q{},
-        method  => 'return_uncirculated',
-        stage   => 'commit',
-        next    => 'illview',
-        value   => q{},
+        return {
+            error   => 0,
+            status  => q{},
+            message => q{},
+            method  => 'return_uncirculated',
+            stage   => 'commit',
+            next    => 'illview',
+            value   => q{},
+        };
+    } catch {
+        return {
+            error   => 1,
+            status  => 'return_uncirculated_error',
+            message => "$_",
+            method  => 'return_uncirculated',
+            stage   => 'error',
+            value   => q{},
+        };
     };
 }
 

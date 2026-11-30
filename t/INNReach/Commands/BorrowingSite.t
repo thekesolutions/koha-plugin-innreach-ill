@@ -17,7 +17,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 2;
+use Test::More tests => 3;
 use Test::MockModule;
 use Test::Exception;
 use Test::Warn;
@@ -49,7 +49,7 @@ subtest 'new() tests' => sub {
 
     my $p = Koha::Plugin::Com::Theke::INNReach->new;
     my $c = $p->borrowing_commands;
-    
+
     isa_ok( $c, 'INNReach::Commands::BorrowingSite', 'borrowing_commands returns correct object type' );
 };
 
@@ -112,6 +112,90 @@ subtest 'item_in_transit() tests' => sub {
     warnings_exist { $c->item_in_transit($r); }
     qr/^index_records called with $biblio_id/,
         'Reindexing triggered';
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'return_uncirculated() tests' => sub {
+
+    plan tests => 9;
+
+    $schema->storage->txn_begin;
+
+    my $c = $plugin->borrowing_commands;
+
+    my $patron    = $builder->build_object( { class => 'Koha::Patrons' } );
+    my $item      = $builder->build_sample_item();
+    my $biblio_id = $item->biblionumber;
+    my $hold      = $builder->build_object(
+        {
+            class => 'Koha::Holds',
+            value => {
+                biblionumber   => $biblio_id,
+                itemnumber     => $item->id,
+                borrowernumber => $patron->id,
+                found          => 'W',
+            }
+        }
+    );
+
+    my $r = $builder->build_object(
+        {
+            class => $ill_reqs_class,
+            value => {
+                backend           => 'INNReach',
+                status            => 'B_ITEM_SHIPPED',
+                biblio_id         => $biblio_id,
+                deleted_biblio_id => undef,
+                completed         => undef,
+                medium            => undef,
+                orderid           => undef,
+                borrowernumber    => $patron->id,
+                branchcode        => $patron->branchcode,
+            }
+        }
+    );
+
+    $plugin->add_or_update_attributes(
+        {
+            request    => $r,
+            attributes => {
+                centralCode => 'd2ir',
+                itemBarcode => $item->barcode,
+                trackingId  => '123456789',
+            }
+        }
+    );
+
+    throws_ok { $c->return_uncirculated( $r, { skip_api_request => 1 } ) }
+    'INNReach::Ill::InconsistentStatus',
+        'Only B_ITEM_RECEIVED can be returned uncirculated';
+
+    my $indexer_mock = Test::MockModule->new('Koha::SearchEngine::Zebra::Indexer');
+    $indexer_mock->mock( 'index_records', sub { } );
+
+    $r->status('B_ITEM_RECEIVED')->store();
+
+    # Checked out to the patron: refused before central is contacted
+    my $checkout = $builder->build_object(
+        { class => 'Koha::Checkouts', value => { itemnumber => $item->id, borrowernumber => $patron->id } } );
+    my $plugin_class_mock = Test::MockModule->new('Koha::Plugin::Com::Theke::INNReach');
+    $plugin_class_mock->mock( 'get_ua', sub { die "central contacted\n" } );
+    throws_ok { $c->return_uncirculated($r) }
+    'INNReach::Ill::InconsistentStatus',
+        'A checked out item is not returned uncirculated';
+    like( "$@", qr/checked out/, 'The error says why' );
+    is( $r->get_from_storage->status, 'B_ITEM_RECEIVED', 'Status unchanged' );
+    ok( Koha::Items->find( $item->id ), 'Virtual item kept' );
+    $plugin_class_mock->unmock('get_ua');
+    $checkout->delete;
+
+    $c->return_uncirculated( $r, { skip_api_request => 1 } );
+
+    is( $r->get_from_storage->status,    'B_ITEM_RETURN_UNCIRCULATED', 'Status updated' );
+    is( Koha::Holds->find( $hold->id ),  undef,                        'Hold cancelled' );
+    is( Koha::Items->find( $item->id ),  undef,                        'Virtual item deleted' );
+    is( Koha::Biblios->find($biblio_id), undef,                        'Virtual record deleted' );
 
     $schema->storage->txn_rollback;
 };

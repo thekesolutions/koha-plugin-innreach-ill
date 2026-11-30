@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#26] Form editor for the plugin configuration, based on the Rapido ILL one, with the YAML editor still available. Contribution rules can match all conditions or any of them (`"-or":`). Saving from the form keeps the indentation width the configuration was written with. Saving from either editor refuses `library_to_location` location codes longer than 5 characters, and the configuration page reports any already stored
 - [#28] Configuration page now reports items pending contribution after new `local_to_central_itype` mappings are saved, with a button to queue their contribution in a background job
 - [#27] `sync_item_statuses.pl` now honours `--where`, to only sync contributed items matching conditions on `items` columns
+- [#4] New `borrowing.automatic_return_uncirculated` setting: cancelling the waiting hold on a received ILL item returns it uncirculated (background job)
 
 ### Fixed
 - [#29] `exclude_empty_biblios` now defaults to `true` everywhere. When unset, deleting a record's last item left the record on the central server and `sync_bibliographic_data.pl` contributed empty records. A record is now also removed when its last contributable item stops matching the contribution rules
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#26] The YAML editor works again: since the configuration page moved to Koha's plugin wrapper, its script ran before jQuery was loaded, so it was a plain 200-row text box. It now has line numbers, YAML highlighting and error markers, and a fixed height that scrolls
 - [#26] Virtual ILL items are created not for loan (`-1`) whenever `default_notforloan` is unset or not a whole number. The sample configuration in the README had `default_notforloan: -1 | null`, which Koha stored as `0`, so those items were available for loan; the configuration page now reports such a value. Unset, it was also `0` for the virtual items created when the owning library ships the item
 - [#28] An item with a missing item type or library mapping no longer blocks contribution of the other items on the same record
+- [#4] The *Return uncirculated* action no longer marks the request as returned when the central server rejects it
 
 ## [5.7.0] - 2026-08-28
 

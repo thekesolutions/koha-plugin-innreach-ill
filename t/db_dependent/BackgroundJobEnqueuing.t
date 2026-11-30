@@ -27,7 +27,7 @@ my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
 
 subtest 'BackgroundJobs modules load after plugin instantiation' => sub {
-    plan tests => 14;
+    plan tests => 16;
 
     $schema->storage->txn_begin;
 
@@ -42,6 +42,7 @@ subtest 'BackgroundJobs modules load after plugin instantiation' => sub {
         'INNReach::BackgroundJobs::BorrowingSite::ItemInTransit',
         'INNReach::BackgroundJobs::BorrowingSite::ItemReceived', 
         'INNReach::BackgroundJobs::ContributeItemTypes',
+        'INNReach::BackgroundJobs::BorrowingSite::ReturnUncirculated',
         'INNReach::BackgroundJobs::OwningSite::CancelRequest',
         'INNReach::BackgroundJobs::OwningSite::FinalCheckin',
         'INNReach::BackgroundJobs::OwningSite::ItemShipped'
@@ -58,7 +59,7 @@ subtest 'BackgroundJobs modules load after plugin instantiation' => sub {
 };
 
 subtest 'BackgroundJobs modules fail without plugin instantiation' => sub {
-    plan tests => 6;
+    plan tests => 7;
 
     $schema->storage->txn_begin;
 
@@ -69,6 +70,7 @@ subtest 'BackgroundJobs modules fail without plugin instantiation' => sub {
         'INNReach::BackgroundJobs::BorrowingSite::ItemInTransit',
         'INNReach::BackgroundJobs::BorrowingSite::ItemReceived', 
         'INNReach::BackgroundJobs::ContributeItemTypes',
+        'INNReach::BackgroundJobs::BorrowingSite::ReturnUncirculated',
         'INNReach::BackgroundJobs::OwningSite::CancelRequest',
         'INNReach::BackgroundJobs::OwningSite::FinalCheckin',
         'INNReach::BackgroundJobs::OwningSite::ItemShipped'

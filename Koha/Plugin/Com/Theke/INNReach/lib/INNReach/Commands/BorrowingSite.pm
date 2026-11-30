@@ -202,6 +202,85 @@ sub item_in_transit {
     return $self;
 }
 
+=head3 return_uncirculated
+
+    $command->return_uncirculated( $ill_request, [ { skip_api_request => 1 } ] );
+
+Given a I<Koha::Illrequest> object, notifies the owning site that the item is
+being sent back without having circulated, and removes the virtual record.
+
+=cut
+
+sub return_uncirculated {
+    my ( $self, $request, $options ) = @_;
+
+    INNReach::Ill::InconsistentStatus->throw( "Status is not correct: " . $request->status )
+        unless $request->status eq 'B_ITEM_RECEIVED';
+
+    # The virtual item is deleted below, which fails while it is checked out: refuse
+    # before telling central, or central and Koha would disagree
+    my $biblio_for_check = $request->biblio_id ? Koha::Biblios->find( $request->biblio_id ) : undef;
+    if ($biblio_for_check) {
+        my $checkout =
+            Koha::Checkouts->search( { itemnumber => [ map { $_->id } $biblio_for_check->items->as_list ] } )->next;
+        INNReach::Ill::InconsistentStatus->throw(
+            "The item is checked out (patron " . $checkout->borrowernumber . "): check it in first" )
+            if $checkout;
+    }
+
+    my $attrs = $request->extended_attributes;
+
+    my $trackingId  = $attrs->find( { type => 'trackingId' } )->value;
+    my $centralCode = $attrs->find( { type => 'centralCode' } )->value;
+
+    Koha::Database->schema->storage->txn_do(
+        sub {
+
+            # skip actual INN-Reach interactions in dev_mode
+            if ( !$self->{configuration}->{$centralCode}->{dev_mode} && !$options->{skip_api_request} ) {
+
+                my $response = $self->{plugin}->get_ua($centralCode)->post_request(
+                    {
+                        endpoint    => "/innreach/v2/circ/returnuncirculated/$trackingId/$centralCode",
+                        centralCode => $centralCode,
+                    }
+                );
+
+                INNReach::Ill::RequestFailed->throw(
+                    method   => 'return_uncirculated',
+                    response => $response
+                ) unless $response->is_success;
+            }
+
+            # Set the status first: cancelling the holds below calls the
+            # after_hold_action hook, which must not act on this request again
+            $request->status('B_ITEM_RETURN_UNCIRCULATED')->store;
+
+            my $biblio = Koha::Biblios->find( $request->biblio_id );
+
+            if ($biblio) {    # is the biblio still on the database
+                foreach my $hold ( $biblio->holds->as_list ) {
+                    $hold->cancel;
+                }
+
+                # Remove the virtual items. there should only be one
+                foreach my $item ( $biblio->items->as_list ) {
+                    $item->delete( { skip_record_index => 1 } );
+                }
+                DelBiblio( $biblio->id );
+            } else {
+                $self->{plugin}->innreach_warn( 'Linked biblio_id ('
+                        . ( $request->biblio_id // 'null' )
+                        . ') not on the DB for ILL request ('
+                        . $request->id
+                        . ')' );
+            }
+        }
+    );
+
+    return $self;
+}
+
 =head3 receive_unshipped
 
     $command->receive_unshipped( $ill_request, [ { skip_api_request => 1 } ] );

@@ -19,10 +19,12 @@
 
 use Modern::Perl;
 
-use Test::More tests => 2;
+use Test::More tests => 3;
 use Test::MockModule;
 
 use C4::Context;
+use Koha::BackgroundJobs;
+use Koha::Cache::Memory::Lite;
 use Koha::Database;
 
 use t::lib::TestBuilder;
@@ -31,6 +33,11 @@ use t::lib::Mocks::INNReach;
 
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
+
+my $ill_reqs_class =
+    C4::Context->preference('Version') ge '24.050000'
+    ? 'Koha::ILL::Requests'
+    : 'Koha::Illrequests';
 
 subtest 'after_hold_action() tests' => sub {
 
@@ -237,4 +244,94 @@ subtest 'item_circ_status() tests' => sub {
 
         $schema->storage->txn_rollback;
     };
+};
+
+subtest 'after_hold_action() cancelling a waiting borrowing hold returns the item uncirculated' => sub {
+
+    plan tests => 5;
+
+    $schema->storage->txn_begin;
+
+    my $library  = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $itemtype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    # Returns the number of return uncirculated jobs queued for the request
+    my $queued_jobs = sub {
+        my ($req) = @_;
+        return
+            scalar grep { $_->decoded_data->{ill_request_id} == $req->id }
+            Koha::BackgroundJobs->search( { type => 'plugin_innreach_b_return_uncirculated' } )->as_list;
+    };
+
+    # Builds a borrowing request whose virtual item has a hold for the patron,
+    # then cancels the hold the way Koha does (the hook gets the old hold)
+    my $cancel_hold = sub {
+        my ( $flag, $status, $found ) = @_;
+
+        my $plugin = t::lib::Mocks::INNReach->new(
+            {
+                library  => $library,
+                category => $category,
+                itemtype => $itemtype,
+                config   =>
+                    { d2ir => { borrowing => { defined $flag ? ( automatic_return_uncirculated => $flag ) : () } } },
+            }
+        );
+        Koha::Cache::Memory::Lite->flush();
+
+        my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
+        my $item   = $builder->build_sample_item( { library => $library->branchcode } );
+        my $hold   = $builder->build_object(
+            {
+                class => 'Koha::Holds',
+                value => {
+                    biblionumber   => $item->biblionumber,
+                    itemnumber     => $item->itemnumber,
+                    borrowernumber => $patron->borrowernumber,
+                    branchcode     => $library->branchcode,
+                    found          => $found,
+                },
+            }
+        );
+        my $req = $builder->build_object(
+            {
+                class => $ill_reqs_class,
+                value => {
+                    backend           => 'INNReach',
+                    status            => $status,
+                    biblio_id         => $item->biblionumber,
+                    deleted_biblio_id => undef,
+                    completed         => undef,
+                    medium            => undef,
+                    orderid           => undef,
+                    borrowernumber    => $patron->id,
+                    branchcode        => $library->branchcode,
+                }
+            }
+        );
+        $plugin->add_or_update_attributes(
+            {
+                request    => $req,
+                attributes => {
+                    centralCode => 'd2ir',
+                    trackingId  => '123456789',
+                    itemBarcode => $item->barcode,
+                    hold_id     => $hold->id,
+                }
+            }
+        );
+
+        $hold->cancel;
+
+        return $queued_jobs->($req);
+    };
+
+    is( $cancel_hold->( 1,     'B_ITEM_RECEIVED', 'W' ),   1, 'Waiting hold cancelled: return uncirculated queued' );
+    is( $cancel_hold->( undef, 'B_ITEM_RECEIVED', 'W' ),   0, 'automatic_return_uncirculated unset: nothing queued' );
+    is( $cancel_hold->( 0,     'B_ITEM_RECEIVED', 'W' ),   0, 'automatic_return_uncirculated false: nothing queued' );
+    is( $cancel_hold->( 1,     'B_ITEM_RECEIVED', undef ), 0, 'Hold not waiting: nothing queued' );
+    is( $cancel_hold->( 1,     'B_ITEM_SHIPPED',  'W' ),   0, 'Item not received: nothing queued' );
+
+    $schema->storage->txn_rollback;
 };
