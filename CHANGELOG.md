@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - [#29] `exclude_empty_biblios` now defaults to `true` everywhere. When unset, deleting a record's last item left the record on the central server and `sync_bibliographic_data.pl` contributed empty records. A record is now also removed when its last contributable item stops matching the contribution rules
 - [#30] `require_patron_auth: true` is honoured again. It was ignored since the switch to `YAML::XS`, so patrons were never asked for their passcode. **Sites with `require_patron_auth: true` will start requiring it after upgrading.**
+- [#31] `debt_blocks_holds`, `expiration_blocks_holds` and `restriction_blocks_holds` are honoured again. Like `require_patron_auth`, they were ignored since the switch to `YAML::XS` unless written as quoted strings, so patron validation never refused indebted, expired or restricted patrons. **All three default to `true` (with `max_debt_blocks_holds: 100`), so after upgrading such patrons will be refused unless the flags are set to `false`.**
 - The configuration no longer fails to load when a central server has no `local_to_central_patron_type` mapping
 - The configuration page no longer errors out on unparseable YAML, so it can be fixed from the YAML editor
 - [#26] The YAML editor works again: since the configuration page moved to Koha's plugin wrapper, its script ran before jQuery was loaded, so it was a plain 200-row text box. It now has line numbers, YAML highlighting and error markers, and a fixed height that scrolls

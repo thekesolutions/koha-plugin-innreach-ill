@@ -17,9 +17,10 @@
 
 use Modern::Perl;
 
-use Test::More tests => 2;
+use Test::More tests => 3;
 use Test::Mojo;
 
+use Koha::Cache::Memory::Lite;
 use Koha::Database;
 use Koha::DateUtils qw(dt_from_string);
 
@@ -215,6 +216,8 @@ subtest 'verifypatron() require_patron_auth tests' => sub {
             value => {
                 categorycode => $category->categorycode,
                 branchcode   => $library->branchcode,
+                dateexpiry   => dt_from_string->add( years => 1 )->ymd,
+                debarred     => undef,
             }
         }
     );
@@ -281,6 +284,117 @@ subtest 'verifypatron() require_patron_auth tests' => sub {
             Koha::Plugin::Com::Theke::INNReach::PatronsController::_config_flag($raw), 0,
             "_config_flag('$raw') is false"
         );
+    }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'verifypatron() hold-blocking flags tests' => sub {
+
+    my @flags  = qw(restriction_blocks_holds expiration_blocks_holds debt_blocks_holds);
+    my @values = ( 'true', q{'true'}, 'false', q{'false'}, undef );
+
+    plan tests => scalar @flags * scalar @values;
+
+    $schema->storage->txn_begin;
+
+    my $centralCode = 'd2ir';
+    my $password    = 'thePassword123';
+    my $user        = add_superlibrarian($password);
+    my $userid      = $user->userid;
+
+    my $library  = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $itemtype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    my $plugin = t::lib::Mocks::INNReach->new(
+        {
+            library  => $library,
+            category => $category,
+            itemtype => $itemtype,
+            config   => {
+                $centralCode => {
+                    require_patron_auth => 'false',
+                    map { $_ => 'PLACEHOLDER' } @flags,
+                }
+            },
+        }
+    );
+    my $yaml = $plugin->retrieve_data('configuration');
+
+    # Store the flag exactly as written in the YAML, so it goes through YAML::XS.
+    # The other flags are set to false, so only the one under test can block.
+    my $set_flag = sub {
+        my ( $flag, $raw ) = @_;
+        my $config = $yaml;
+        foreach my $other ( grep { $_ ne $flag } @flags ) {
+            $config =~ s/^(\s*$other:).*$/$1 false/m;
+        }
+        if ( defined $raw ) {
+            $config =~ s/^(\s*$flag:).*$/$1 $raw/m;
+        } else {
+            $config =~ s/^\s*$flag:.*\n//m;
+        }
+        $plugin->store_data( { configuration => $config } );
+        Koha::Cache::Memory::Lite->flush();
+    };
+
+    my $build_patron = sub {
+        my ($value) = @_;
+        return $builder->build_object(
+            {
+                class => 'Koha::Patrons',
+                value => {
+                    categorycode => $category->categorycode,
+                    branchcode   => $library->branchcode,
+                    dateexpiry   => dt_from_string->add( years => 1 )->ymd,
+                    debarred     => undef,
+                    %{ $value // {} },
+                }
+            }
+        );
+    };
+
+    my $indebted = $build_patron->();
+    $indebted->account->add_debit( { amount => 150, type => 'MANUAL', interface => 'test' } );
+
+    my %blocked = (
+        restriction_blocks_holds => [ $build_patron->( { debarred => '9999-12-31' } ), 'The patron is restricted.' ],
+        expiration_blocks_holds  => [
+            $build_patron->( { dateexpiry => dt_from_string->subtract( days => 1 )->ymd } ),
+            'The patron has expired.'
+        ],
+        debt_blocks_holds => [ $indebted, 'Patron debt reached the limit.' ],
+    );
+
+    foreach my $flag (@flags) {
+        my ( $patron, $reason ) = @{ $blocked{$flag} };
+        foreach my $raw (@values) {
+            my $label  = $raw // 'unset (defaults to true)';
+            my $blocks = ( !defined $raw || $raw =~ /true/ ) ? 1 : 0;
+
+            subtest "$flag: $label" => sub {
+                plan tests => 3;
+
+                $set_flag->( $flag, $raw );
+                my $res = $t->post_ok(
+                    "//$userid:$password\@/api/v1/contrib/innreach/v2/circ/verifypatron" =>
+                        { 'X-From-Code' => $centralCode } => json => {
+                        visiblePatronId  => $patron->cardnumber,
+                        patronAgencyCode => 'test2',
+                        patronName       => 'Test Patron',
+                        }
+                )->tx->res;
+
+                if ($blocks) {
+                    is( $res->json->{status}, 'error', 'Request blocked' );
+                    is( $res->json->{reason}, $reason, 'Reason reported' );
+                } else {
+                    is( $res->json->{status}, 'ok', 'Request allowed' );
+                    is( $res->json->{reason}, q{},  'No reason' );
+                }
+            };
+        }
     }
 
     $schema->storage->txn_rollback;

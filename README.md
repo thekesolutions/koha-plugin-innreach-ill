@@ -202,7 +202,10 @@ d2ir:
   For exclusions you usually want an item excluded as soon as **any** condition matches, so wrap them
   in `"-or":` like in the example. Without it, only items matching every condition at once are
   excluded. The form editor offers the same choice ("all conditions" or "any condition").
-* **debt_blocks_holds** and **max_debt_blocks_holds**: This settings are curently used on patron validation. If **debt_blocks_holds** is set to `true`, then **max_debt_blocks_holds** will be used to determine if the patron *owes more than allowed*. If the latter is not set, the plugin will fallback to the `maxoutstanding` system preference.
+* **debt_blocks_holds** and **max_debt_blocks_holds**: Used on patron validation (`verifypatron`). If **debt_blocks_holds** is `true`, a patron who owes more than **max_debt_blocks_holds** is refused. They default to `true` and `100`.
+* **expiration_blocks_holds** and **restriction_blocks_holds**: Used on patron validation. When `true`, expired and restricted patrons are refused. Both default to `true`.
+
+  Older versions ignored these three flags unless they were written as quoted strings (`'true'`), so patrons were never refused for debt, expiration or restrictions (see the CHANGELOG). Check they are set the way you want before upgrading.
 
 *Note*: Central patron types and central item types can be fetched using the defined methods
 using the Contribution class.
