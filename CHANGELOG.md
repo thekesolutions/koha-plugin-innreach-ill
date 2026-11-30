@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#26] Virtual ILL items are created not for loan (`-1`) whenever `default_notforloan` is unset or not a whole number. The sample configuration in the README had `default_notforloan: -1 | null`, which Koha stored as `0`, so those items were available for loan; the configuration page now reports such a value. Unset, it was also `0` for the virtual items created when the owning library ships the item
 - [#28] An item with a missing item type or library mapping no longer blocks contribution of the other items on the same record
 - [#4] The *Return uncirculated* action no longer marks the request as returned when the central server rejects it
+- [#10] ILL request slips (`/koha/ill_requests/{id}/print_slips/{letter_code}`) now use letters from the *ILL* module (falling back to *Circulation*), and the letter gets the ILL request as an object and the request's item
 
 ## [5.7.0] - 2026-08-28
 

@@ -416,6 +416,25 @@ For example:
 [% END %]
 ```
 
+### Printing slips for an ILL request
+
+The plugin can print any letter for an INN-Reach ILL request, by opening:
+
+```
+/api/v1/contrib/innreach/koha/ill_requests/{illrequest_id}/print_slips/{letter_code}
+```
+
+Define the letter in the *ILL* module, with the *Print* transport (a letter with that
+code in the *Circulation* module is used if there's none in *ILL*). The letter can use:
+
+* `[% illrequest %]`: the ILL request (e.g. `[% illrequest.status | html %]`,
+  `[% illrequest.patron.surname | html %]`)
+* `[% illrequestattributes.trackingId | html %]` (and any other request attribute)
+* `[% ill_bib_title | html %]`, `[% ill_bib_author | html %]` and `[% ill_full_metadata | html %]`
+* `[% borrower %]`, `[% biblio %]`, `[% item %]` and `[% branch %]`: the request's patron,
+  record, item and library. On the owning site the item is the requested one; on the
+  borrowing site it is the virtual item, while it exists
+
 ## Caveats
 
 Koha doesn't have a proper way to *move a hold* from one item/biblio to another. So there's no UI allowing to trigget the

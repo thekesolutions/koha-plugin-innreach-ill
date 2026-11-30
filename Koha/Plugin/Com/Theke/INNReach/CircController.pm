@@ -37,6 +37,7 @@ use C4::Reserves qw(CanItemBeReserved);
 use Koha::Biblios;
 use Koha::Checkouts;
 use Koha::Items;
+use Koha::Notice::Templates;
 use Koha::Patrons;
 
 use Koha::Database;
@@ -1411,23 +1412,28 @@ sub get_print_slip {
             $plugin->innreach_warn("Not sure where I am");
         }
 
+        # ILL slips belong in the 'ill' module. Slips defined in 'circulation',
+        # where they had to be created before, keep working.
+        my $module =
+            Koha::Notice::Templates->search( { module => 'ill', code => $print_slip_id } )->count
+            ? 'ill'
+            : 'circulation';
+
         my $slip = C4::Letters::GetPreparedLetter(
-            module                 => 'circulation',        # FIXME: should be 'ill' in 20.11+
+            module                 => $module,
             letter_code            => $print_slip_id,
             branchcode             => $req->branchcode,
             message_transport_type => 'print',
             lang                   => $req->patron->lang,
             tables                 => {
-
-                # illrequests => $req->illrequest_id, # FIXME: should be used in 20.11+
-                borrowers => $req->borrowernumber,
-                biblio    => $req->biblio_id,
-                item      => $item_id,
-                branches  => $req->branchcode,
+                illrequests => $req->illrequest_id,
+                borrowers   => $req->borrowernumber,
+                biblio      => $req->biblio_id,
+                items       => $item_id,
+                branches    => $req->branchcode,
             },
             substitute => {
                 illrequestattributes => $illrequestattributes,
-                illrequest           => $req->unblessed,         # FIXME: should be removed in 20.11+
                 ill_bib_title        => $title  ? $title->value  : '',
                 ill_bib_author       => $author ? $author->value : '',
                 ill_full_metadata    => $metastring
