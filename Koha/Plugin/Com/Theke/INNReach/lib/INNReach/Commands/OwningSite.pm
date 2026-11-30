@@ -87,7 +87,7 @@ sub cancel_request {
 
     $command->final_checkin( $request, [ { skip_api_request => 1 } ] );
 
-Given a I<Koha::Illrequest> object, notifies the final check-in took place.
+Given a I<Koha::ILL::Request> object, notifies the final check-in took place.
 
 =cut
 
@@ -124,7 +124,7 @@ sub final_checkin {
 
     $command->item_shipped( $request, [ { skip_api_request => 1 } ] );
 
-Given a I<Koha::Illrequest> object, notifies the item has been shipped.
+Given a I<Koha::ILL::Request> object, notifies the item has been shipped.
 
 =cut
 

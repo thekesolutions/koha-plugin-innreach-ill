@@ -38,7 +38,7 @@ by API interactions.
 
 ## Preparation
 
-This plugin requires Koha version *22.11* or higher.
+This plugin requires Koha version *24.05* or higher. The ILL data in notices (see [Slip printing](#slip-printing)) needs Koha *25.05* or higher.
 
 ### Settings
 
@@ -387,6 +387,8 @@ Without `--where` it syncs every item contributed to the central server.
 ## Slip printing
 
 The plugin implements the `notices_content` hook to make ILL-related information available to notices.
+Koha calls this hook from version *25.05*: on older versions the `plugin_content.innreach` data
+described below is not available (the slips printed from the ILL request are not affected).
 
 ### HOLD_SLIP and other HOLD letters
 

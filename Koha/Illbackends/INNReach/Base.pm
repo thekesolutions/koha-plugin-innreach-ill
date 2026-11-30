@@ -40,7 +40,7 @@ use INNReach::Commands::BorrowingSite;
 
 =head1 NAME
 
-Koha::Illrequest::Backend::INNReach::Base - Koha ILL Backend: INNReach
+Koha::Illbackends::INNReach::Base - Koha ILL Backend: INNReach
 
 =head1 SYNOPSIS
 
@@ -67,7 +67,7 @@ The INNReach backend is a simple backend that implements two flows:
 
 =head3 new
 
-  my $backend = Koha::Illrequest::Backend::INNReach->new;
+  my $backend = Koha::Illbackends::INNReach::Base->new;
 
 =cut
 

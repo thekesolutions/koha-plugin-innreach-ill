@@ -40,7 +40,7 @@ to INN-Reach central servers
 
     $command->item_received( $ill_request, [ { skip_api_request => 1 } ] );
 
-Given a I<Koha::Illrequest> object, notifies the item has been received
+Given a I<Koha::ILL::Request> object, notifies the item has been received
 
 =cut
 
@@ -138,7 +138,7 @@ sub cancel_request {
 
     $command->item_in_transit( $ill_request, [ { skip_api_request => 1 } ] );
 
-Given a I<Koha::Illrequest> object, notifies the item has been sent back
+Given a I<Koha::ILL::Request> object, notifies the item has been sent back
 
 =cut
 
@@ -219,7 +219,7 @@ sub item_in_transit {
 
     $command->return_uncirculated( $ill_request, [ { skip_api_request => 1 } ] );
 
-Given a I<Koha::Illrequest> object, notifies the owning site that the item is
+Given a I<Koha::ILL::Request> object, notifies the owning site that the item is
 being sent back without having circulated, and removes the virtual record.
 
 =cut
@@ -311,7 +311,7 @@ sub return_uncirculated {
 
     $command->receive_unshipped( $ill_request, [ { skip_api_request => 1 } ] );
 
-Given a I<Koha::Illrequest> object, notifies the item has been received but no
+Given a I<Koha::ILL::Request> object, notifies the item has been received but no
 I<itemshipped> message was received.
 
 =cut
@@ -350,7 +350,7 @@ sub receive_unshipped {
 
     $command->final_checkin( $ill_request );
 
-Given a I<Koha::Illrequest> object, marks the request as checked in at the owning library.
+Given a I<Koha::ILL::Request> object, marks the request as checked in at the owning library.
 
 =cut
 

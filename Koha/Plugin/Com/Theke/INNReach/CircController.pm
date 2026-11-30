@@ -1381,7 +1381,7 @@ sub get_print_slip {
             $illrequestattributes->{ $attribute->type } = $attribute->value;
         }
 
-        # Koha::Illrequest->get_notice with hardcoded letter_code
+        # Koha::ILL::Request->get_notice with hardcoded letter_code
         my $title     = $req->extended_attributes->find( { type => 'title' } );
         my $author    = $req->extended_attributes->find( { type => 'author' } );
         my $metahash  = $req->metadata;
@@ -1468,7 +1468,7 @@ sub get_print_slip {
             substitute             => $substitute,
         );
 
-        # / Koha::Illrequest->get_notice
+        # / Koha::ILL::Request->get_notice
 
         $template->param(
             slip  => $slip ? $slip->{content} : undef,

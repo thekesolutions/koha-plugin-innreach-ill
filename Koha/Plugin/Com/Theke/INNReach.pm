@@ -57,7 +57,7 @@ our $metadata = {
     author          => 'Theke Solutions',
     date_authored   => '2018-09-10',
     date_updated    => "1970-01-01",
-    minimum_version => '22.1100000',
+    minimum_version => '24.0500000',
     maximum_version => undef,
     version         => $VERSION,
     description     => 'INN-Reach ILL integration module.',
@@ -1926,7 +1926,7 @@ sub contribution {
 
 =head3 get_req_central_server
 
-This method returns the central server code a Koha::Illrequest is linked to.
+This method returns the central server code a Koha::ILL::Request is linked to.
 
 =cut
 
@@ -1980,9 +1980,7 @@ sub add_issue {
             unless exists $params->{$param};
     }
 
-    return ( C4::Context->preference('Version') ge '23.110000' )
-        ? AddIssue( $params->{patron},            $params->{barcode}, $params->{date_due} )
-        : AddIssue( $params->{patron}->unblessed, $params->{barcode}, $params->{date_due} );
+    return AddIssue( $params->{patron}, $params->{barcode}, $params->{date_due} );
 }
 
 =head3 add_return
@@ -2062,74 +2060,45 @@ sub add_hold {
 
     my $ill_rs = $self->get_ill_rs;
 
-This method wraps the ILL resultset class to make it future proof.
+Returns a I<Koha::ILL::Requests> resultset.
 
 =cut
 
 sub get_ill_rs {
     my ($self) = @_;
 
-    my $rs;
-
-    if ( C4::Context->preference('Version') ge '24.050000' ) {
-        require Koha::ILL::Requests;
-        $rs = Koha::ILL::Requests->new;
-    } else {
-        require Koha::Illrequests;
-        $rs = Koha::Illrequests->new;
-    }
-
-    return $rs;
+    require Koha::ILL::Requests;
+    return Koha::ILL::Requests->new;
 }
 
 =head3 new_ill_request
 
     my $req = $self->new_ill_request( $params );
 
-This method wraps the method to create a new ILL request
-to make it future proof.
+Returns a new I<Koha::ILL::Request> object.
 
 =cut
 
 sub new_ill_request {
     my ( $self, $params ) = @_;
 
-    my $req;
-
-    if ( C4::Context->preference('Version') ge '24.050000' ) {
-        require Koha::ILL::Request;
-        $req = Koha::ILL::Request->new($params);
-    } else {
-        require Koha::Illrequest;
-        $req = Koha::Illrequest->new($params);
-    }
-
-    return $req;
+    require Koha::ILL::Request;
+    return Koha::ILL::Request->new($params);
 }
 
 =head3 new_ill_request_attr
 
     my $req = $self->new_ill_request_attr( $params );
 
-This method wraps the method to create a new ILL request attribute
-to make it future proof.
+Returns a new I<Koha::ILL::Request::Attribute> object.
 
 =cut
 
 sub new_ill_request_attr {
     my ( $self, $params ) = @_;
 
-    my $attr;
-
-    if ( C4::Context->preference('Version') ge '24.050000' ) {
-        require Koha::ILL::Request::Attribute;
-        $attr = Koha::ILL::Request::Attribute->new($params);
-    } else {
-        require Koha::Illrequestattribute;
-        $attr = Koha::Illrequestattribute->new($params);
-    }
-
-    return $attr;
+    require Koha::ILL::Request::Attribute;
+    return Koha::ILL::Request::Attribute->new($params);
 }
 
 =head3 check_configuration

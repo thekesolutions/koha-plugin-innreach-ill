@@ -31,12 +31,7 @@ use t::lib::Mocks::INNReach;
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
 
-my $ill_reqs_class;
-if ( C4::Context->preference('Version') ge '24.050000' ) {
-    $ill_reqs_class = "Koha::ILL::Requests";
-} else {
-    $ill_reqs_class = "Koha::Illrequests";
-}
+my $ill_reqs_class = 'Koha::ILL::Requests';
 
 t::lib::Mocks::mock_preference( 'RESTBasicAuth', 1 );
 

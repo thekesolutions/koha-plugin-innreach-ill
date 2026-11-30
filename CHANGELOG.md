@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- [#32] The minimum Koha version is now 24.05 (it was 22.11). The plugin's staff forms rely on Koha's CSRF protection for `cud-` operations, added in 24.05. The `plugin_content.innreach` data in notices needs Koha 25.05, which added the `notices_content` hook
+
 ### Added
 - [#26] Form editor for the plugin configuration, based on the Rapido ILL one, with the YAML editor still available. Contribution rules can match all conditions or any of them (`"-or":`). Saving from the form keeps the indentation width the configuration was written with. Saving from either editor refuses `library_to_location` location codes longer than 5 characters, and the configuration page reports any already stored
 - [#28] Configuration page now reports items pending contribution after new `local_to_central_itype` mappings are saved, with a button to queue their contribution in a background job
