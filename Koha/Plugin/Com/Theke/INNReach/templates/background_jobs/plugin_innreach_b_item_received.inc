@@ -30,13 +30,14 @@
             [% SWITCH m.code %]
                 [% CASE 'request_failed' %]
                     <span>Error sending <b>[% m.method | html %]</b> request: [% m.response | html %]</span>
-                    [% IF m.method == 'item_received' %]
+                    [% IF m.method == 'item_received' && report.ill_request_id %]
                         <form method="post" action="/cgi-bin/koha/ill/ill-requests.pl" style="margin-top: 1em;">
-                            <input type="hidden" name="ill_request_id" value="[% report.ill_request_id | html %]" />
-                            <input type="hidden" name="op" value="innreach_item_received_override" />
+                            [% INCLUDE 'csrf-token.inc' %]
+                            <input type="hidden" name="op" value="cud-force_item_received" />
+                            <input type="hidden" name="illrequest_id" value="[% report.ill_request_id | html %]" />
                             <label>
-                                <input type="checkbox" name="skip_api_request" value="1" />
-                                Mark as received regardless (skip central server notification)
+                                <input type="checkbox" name="confirm" value="1" required="required" />
+                                Mark as received without notifying the central server
                             </label>
                             <button type="submit" class="btn btn-warning btn-sm" style="margin-left: 0.5em;">
                                 <i class="fa fa-check"></i> Force mark as received

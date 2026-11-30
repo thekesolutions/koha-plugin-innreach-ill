@@ -347,6 +347,28 @@ sub status_graph {
             next_actions   => [],
             ui_method_icon => 'fa-print',
         },
+
+        # Never set, and not offered as actions: they let the 'force' buttons on
+        # failed background jobs reach the methods below (Koha only calls backend
+        # methods listed in the status graph)
+        B_FORCE_ITEM_RECEIVED => {
+            prev_actions   => [],
+            id             => 'B_FORCE_ITEM_RECEIVED',
+            name           => 'Item received (forced)',
+            ui_method_name => q{},
+            method         => 'force_item_received',
+            next_actions   => [],
+            ui_method_icon => q{},
+        },
+        B_FORCE_ITEM_IN_TRANSIT => {
+            prev_actions   => [],
+            id             => 'B_FORCE_ITEM_IN_TRANSIT',
+            name           => 'Item in transit (forced)',
+            ui_method_name => q{},
+            method         => 'force_item_in_transit',
+            next_actions   => [],
+            ui_method_icon => q{},
+        },
     };
 }
 
@@ -918,6 +940,80 @@ sub print_hold_slip {
             has_hold => $hold_id ? 1 : 0,
             slip_url => '/api/v1/contrib/innreach/koha/ill_requests/' . $req->id . '/print_slips/HOLD_SLIP',
         },
+    };
+}
+
+=head3 force_item_received
+
+Triggered by the 'Force mark as received' button on a failed I<item received>
+background job: marks the request as received without notifying the central
+server.
+
+=cut
+
+sub force_item_received {
+    my ( $self, $params ) = @_;
+
+    return $self->_force_command( $params, 'item_received', ['B_ITEM_SHIPPED'] );
+}
+
+=head3 force_item_in_transit
+
+Triggered by the 'Force mark as in transit' button on a failed I<item in transit>
+background job: marks the request as in transit without notifying the central
+server.
+
+=cut
+
+sub force_item_in_transit {
+    my ( $self, $params ) = @_;
+
+    return $self->_force_command(
+        $params, 'item_in_transit',
+        [ 'B_ITEM_RECEIVED', 'B_ITEM_RECALLED', 'B_ITEM_CLAIMED_RETURNED' ]
+    );
+}
+
+=head3 _force_command
+
+    return $self->_force_command( $params, $command, $statuses );
+
+Runs the borrowing site I<$command> on the request with I<skip_api_request>, if
+the request is in one of I<$statuses> (the ones the action can follow).
+
+=cut
+
+sub _force_command {
+    my ( $self, $params, $command, $statuses ) = @_;
+
+    my $method = "force_$command";
+
+    return try {
+        my $status = $params->{request}->status;
+        INNReach::Ill::InconsistentStatus->throw(
+            "Status is not correct: $status (expected " . join( ', ', @{$statuses} ) . ')' )
+            unless grep { $_ eq $status } @{$statuses};
+
+        $self->{plugin}->borrowing_commands->$command( $params->{request}, { skip_api_request => 1 } );
+
+        return {
+            error   => 0,
+            status  => q{},
+            message => q{},
+            method  => $method,
+            stage   => 'commit',
+            next    => 'illview',
+            value   => q{},
+        };
+    } catch {
+        return {
+            error   => 1,
+            status  => "${method}_error",
+            message => "$_",
+            method  => $method,
+            stage   => 'error',
+            value   => q{},
+        };
     };
 }
 
