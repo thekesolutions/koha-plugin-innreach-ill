@@ -19,9 +19,12 @@
 
 use Modern::Perl;
 
-use Test::More tests => 1;
+use Test::More tests => 3;
 
 use C4::Context;
+use CGI;
+use Test::MockModule;
+use Test::MockObject;
 use Koha::Database;
 use Koha::Patrons;
 
@@ -137,6 +140,117 @@ subtest 'check_configuration() anonymization tests' => sub {
 
         $schema->storage->txn_rollback;
     };
+};
+
+subtest 'default_notforloan tests' => sub {
+
+    plan tests => 16;
+
+    $schema->storage->txn_begin;
+
+    my $central_server = 'd2ir';
+
+    foreach my $case (
+        [ 'unset',      undef,       -1, 0 ],
+        [ 'empty',      q{},         -1, 0 ],
+        [ 'old sample', '-1 | null', -1, 1 ],
+        [ 'text',       'none',      -1, 1 ],
+        [ '-1',         '-1',        -1, 0 ],
+        [ '0',          '0',          0, 0 ],
+        [ '2',          '2',          2, 0 ],
+        )
+    {
+        my ( $label, $raw, $expected, $errors ) = @{$case};
+
+        my $plugin = t::lib::Mocks::INNReach->new(
+            {
+                library  => $builder->build_object( { class => 'Koha::Libraries' } ),
+                category => $builder->build_object( { class => 'Koha::Patron::Categories' } ),
+                itemtype => $builder->build_object( { class => 'Koha::ItemTypes' } ),
+                config   => { $central_server => { default_notforloan => 'PLACEHOLDER' } },
+            }
+        );
+
+        # Written into the YAML as is, so it is read like a stored configuration
+        my $yaml = $plugin->retrieve_data('configuration');
+        if ( defined $raw ) {
+            $yaml =~ s/^(\s*default_notforloan:).*$/$1 $raw/m;
+        } else {
+            $yaml =~ s/^\s*default_notforloan:.*\n//m;
+        }
+        $plugin->store_data( { configuration => $yaml } );
+
+        is( $plugin->configuration->{$central_server}->{default_notforloan}, $expected, "$label: $expected is used" );
+
+        my @found = grep { $_->{code} eq 'invalid_default_notforloan' } @{ $plugin->check_configuration };
+        is( scalar @found,      $errors, "$label: " . ( $errors ? 'reported' : 'not reported' ) );
+        is( $found[0]->{value}, $raw,    "$label: the stored value is reported" ) if $errors;
+    }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'library_to_location code length tests' => sub {
+
+    plan tests => 11;
+
+    $schema->storage->txn_begin;
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $plugin  = t::lib::Mocks::INNReach->new(
+        {
+            library  => $library,
+            category => $builder->build_object( { class => 'Koha::Patron::Categories' } ),
+            itemtype => $builder->build_object( { class => 'Koha::ItemTypes' } ),
+        }
+    );
+
+    # The mock maps the library to 'test1'
+    my $stored = $plugin->retrieve_data('configuration');
+    ( my $too_long = $stored ) =~ s/location: test1/location: test12/;
+    ( my $five     = $stored ) =~ s/location: test1/location: abcde/;
+
+    is( error_count( $plugin, 'library_location_too_long' ), 0, '5 characters are accepted' );
+
+    # Saving from either editor goes through configure()
+    my %template_params;
+    my $template = Test::MockObject->new;
+    $template->mock( 'param',  sub { my ( $self, %p ) = @_; %template_params = ( %template_params, %p ) } );
+    $template->mock( 'output', sub { q{} } );
+    my $plugin_module = Test::MockModule->new('Koha::Plugin::Com::Theke::INNReach');
+    $plugin_module->mock( 'get_template', sub { $template } );
+    $plugin_module->mock( 'output_html',  sub { } );
+
+    my $save = sub {
+        my ($yaml) = @_;
+        %template_params = ();
+        $plugin->{cgi} = CGI->new( { op => 'cud-save', view => 'yaml', configuration => $yaml } );
+        $plugin->configure;
+        return [ grep { $_->{code} =~ /^(configuration_not_saved|library_location_too_long)$/ }
+                @{ $template_params{errors} } ];
+    };
+
+    my $errors = $save->($too_long);
+    is( $plugin->retrieve_data('configuration'), $stored,   'A location code over 5 characters is not saved' );
+    is( $template_params{configuration},         $too_long, 'The refused configuration is shown again' );
+    is( $errors->[0]->{code},                    'configuration_not_saved',   'Reported as not saved, first' );
+    is( $errors->[1]->{code},                    'library_location_too_long', 'The code is reported' );
+    is( $errors->[1]->{value},                   'test12',                    'With its value' );
+    is( $errors->[1]->{library},                 $library->branchcode,        'And its library' );
+
+    $errors = $save->($five);
+    is( $plugin->retrieve_data('configuration'), $five, 'A 5-character code is saved' );
+    is( scalar @{$errors},                       0,     'Nothing reported' );
+
+    # A configuration stored before the limit is reported on the configuration page
+    $plugin->store_data( { configuration => $too_long } );
+    is( error_count( $plugin, 'library_location_too_long' ), 1, 'A stored code over 5 characters is reported' );
+
+    # Unparseable YAML is still saved, so it can be fixed from the YAML editor
+    $save->("not: [valid");
+    is( $plugin->retrieve_data('configuration'), "not: [valid", 'Unparseable YAML is still saved' );
+
+    $schema->storage->txn_rollback;
 };
 
 =head2 Helper methods

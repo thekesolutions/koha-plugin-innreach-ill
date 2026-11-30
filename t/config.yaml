@@ -65,7 +65,7 @@ d2ir:
         automatic_item_shipped_debug: true
     default_item_type: ILL
     default_item_ccode: GENERAL_STACKS
-    default_notforloan: -1 | null
+    default_notforloan: -1
     materials_specified: true
     default_materials_specified: Additional processing required (ILL)
     default_location:

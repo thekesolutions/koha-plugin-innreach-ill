@@ -84,8 +84,12 @@ Install it as any other plugin following the general [plugin install instruction
 
 ## Plugin configuration
 
-The plugin configuration is an HTML text area in which a *YAML* structure is pasted. The available options
-are maintained on this document.
+The plugin configuration is stored as a *YAML* structure. The configuration page opens a form editor,
+with a tab per area (central connection, libraries and patrons, item types, contribution, virtual items,
+workflows, holds and debugging) for each central server. **Edit as YAML** switches to the raw YAML editor,
+which is needed for anything the form doesn't cover, like contribution rules using operators. The form keeps
+such rules, and any keys it doesn't know about, as they are when saving. Comments in the YAML are not kept
+when saving from the form. The available options are maintained on this document.
 
 ```yaml
 ---
@@ -139,8 +143,9 @@ d2ir:
             biblionumber: [ 1, 2, 3 ]
             ccode: [ a, b, c ]
         excluded_items:
-            biblionumber: [ 1, 2, 3 ]
-            ccode: [ a, b, c ]
+            "-or":
+                itemlost: [ 1, 2 ]
+                withdrawn: 1
     # Default values for biblios/items configuration
     default_marc_framework: FA
     default_barcode_normalizers:
@@ -157,7 +162,7 @@ d2ir:
         automatic_item_shipped_debug: false
     default_item_type: ILL
     default_item_ccode: GENERAL_STACKS
-    default_notforloan: -1 | null
+    default_notforloan: -1
     materials_specified: true
     default_materials_specified: Additional processing required (ILL)
     default_location:
@@ -187,6 +192,12 @@ d2ir:
 * **central_to_local_itype**: Hash for mapping central server's item types into locally defined ones. This is useful for being able to define special circ rules for each material type that comes via ILL. It defaults to the value from **default_item_type** if not defined.
 * **local_to_central_patron_type**: Hash for mapping Koha's patron categories into INN-Reach-defined ones. See the [kick-off checklist](#kick-off-checklist).
 * **contribution**: Data contribution specific settings. *max_retries* defines how many retries are to be accepted before failing to contribute a record/item.
+  *included_items* and *excluded_items* are [SQL::Abstract](https://metacpan.org/pod/SQL::Abstract)
+  conditions on the `items` table. The columns in a block are ANDed: the `included_items` example
+  above only contributes items with one of those `ccode` values **and** one of those biblionumbers.
+  For exclusions you usually want an item excluded as soon as **any** condition matches, so wrap them
+  in `"-or":` like in the example. Without it, only items matching every condition at once are
+  excluded. The form editor offers the same choice ("all conditions" or "any condition").
 * **debt_blocks_holds** and **max_debt_blocks_holds**: This settings are curently used on patron validation. If **debt_blocks_holds** is set to `true`, then **max_debt_blocks_holds** will be used to determine if the patron *owes more than allowed*. If the latter is not set, the plugin will fallback to the `maxoutstanding` system preference.
 
 *Note*: Central patron types and central item types can be fetched using the defined methods

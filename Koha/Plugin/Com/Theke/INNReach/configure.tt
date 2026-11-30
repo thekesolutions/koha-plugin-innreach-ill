@@ -1,112 +1,57 @@
-[% WRAPPER "wrapper-staff-tool-plugin.inc" method="config" plugin_title="INNReach" %]
 [% USE raw %]
 [% USE Asset %]
-  <style>
-    .CodeMirror {
-      border: 2px solid #eee;
-      height: auto;
-    }
-  </style>
-
-[% Asset.js( "lib/codemirror/codemirror.min.js" ) | $raw %]
+[% USE Koha %]
+[%# The wrapper only takes a plain-text last crumb, so the section goes in the title %]
+[% WRAPPER 'wrapper-staff-tool-plugin.inc' method='config' plugin_title='INN-Reach › Configuration' %]
 [% Asset.css("lib/codemirror/codemirror.min.css") | $raw %]
 [% Asset.css("lib/codemirror/lint.min.css") | $raw %]
+<style nonce="[% Koha.CSPNonce | $raw %]">
+    #configuration_form label[for="configuration"] { display: block; font-weight: bold; margin-bottom: .5em; }
+    #configuration_form .CodeMirror { border: 1px solid #ccc; height: 70vh; min-height: 20em; }
+    #configuration_form .form-actions { margin-top: 1em; }
+</style>
 
-</head>
-<body>
+<h1>INN-Reach configuration</h1>
 
-<div id="doc3" class="panel panel-default" style="padding:10px;">
-     <h1 class="panel-title">INN-Reach: Configuration</h1>
+<div id="toolbar" class="btn-toolbar">
+    <a class="btn btn-default" href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&method=configure"><i class="fa fa-pencil"></i> Switch to form editor</a>
+</div>
 
+[% SET view = 'yaml' %]
+[% INCLUDE 'innreach_config_messages.inc' %]
 
+<form id="configuration_form" method="post">
+    <input type="hidden" name="class"  value="[% CLASS | html %]"/>
+    <input type="hidden" name="method" value="configure"/>
+    <input type="hidden" name="step"   value="configure"/>
+    <input type="hidden" name="view"   value="yaml"/>
+    <input type="hidden" name="save"   value="1"/>
+    <input type="hidden" name="op"     value="cud-save"/>
+    [% INCLUDE 'csrf-token.inc' %]
+    <label for="configuration">Configuration (YAML)</label>
+    <textarea rows="30" class="form-control" name="configuration" id="configuration">[%- configuration | html -%]</textarea>
+    <fieldset class="action form-actions">
+        <button type="submit" class="btn btn-primary">Save</button>
+    </fieldset>
+</form>
 
-    [% IF errors %]
-        [% FOREACH error IN errors %]
-            <div class="dialog error">
-                [% SWITCH error.code %]
-                [% CASE 'ILLModule_disabled' %]<span>The <strong>mandatory</strong> system preference <a href="/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=ILLModule">ILLModule<a> is disabled.</span>
-                [% CASE 'CirculateILL_enabled' %]<span>The system preference <strong>CirculateILL</strong> is enabled, but it is incompatible with this plugin.</span>
-                [% CASE 'undefined_partners_library_id' %]<span>[<strong>[% error.central_server | html %]</strong>] The configured <strong>partners_library_id</strong> '[% error.value | html %]' is not defined on the system. Please define it <a href="/cgi-bin/koha/admin/branches.pl?op=add_form">here</a></span>
-                [% CASE 'undefined_partners_category' %]<span>[<strong>[% error.central_server | html %]</strong>] The configured <strong>partners_category</strong> '[% error.value | html %]' is not defined on the system.</span>
-                [% CASE 'library_missing_description' %]<span>[<strong>[% error.central_server | html %]</strong>] The configured <strong>library_to_location</strong> mapping for '[% error.library | html %]' is missing the <strong>description</strong>.</span>
-                [% CASE 'library_missing_location' %]<span>[<strong>[% error.central_server | html %]</strong>] The configured <strong>library_to_location</strong> mapping for '[% error.library | html %]' is missing the <strong>location</strong> code.</span>
-                [% CASE 'anonymous_patron_not_set' %]<span>Some patrons have their privacy set to <strong>never</strong>, but the <a href="/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=AnonymousPatron">AnonymousPatron</a> system preference is not set. Koha cannot anonymize their checkouts and holds, and aborts the checkin or hold transition instead, which also discards any work this plugin did in the same transaction.</span>
-                [% CASE 'anonymous_patron_not_found' %]<span>The <a href="/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=AnonymousPatron">AnonymousPatron</a> system preference points at patron '[% error.value | html %]', which does not exist. Anonymizing checkouts and holds will fail, aborting the checkin or hold transition, which also discards any work this plugin did in the same transaction.</span>
-                [% CASE 'contribute_invalid_central_server' %]<span>Cannot contribute items: '[% error.value | html %]' is not a configured central server.</span>
-                [% CASE 'contribute_no_mapped_itypes' %]<span>[<strong>[% error.central_server | html %]</strong>] Cannot contribute items: none of the requested item types are mapped in <strong>local_to_central_itype</strong>.</span>
-                [% CASE 'partners_category_privacy_never' %]<span>[<strong>[% error.central_server | html %]</strong>] The configured <strong>partners_category</strong> '[% error.value | html %]' has its default privacy set to <strong>never</strong>. Every virtual ILL patron created for this central server will have its checkouts and holds anonymized, which is rarely what you want for partner libraries. Change it <a href="/cgi-bin/koha/admin/categories.pl">here</a>.</span>
-                [% END %]
-            </div>
-        [% END %]
-    [% END %]
+[% Asset.js( "lib/codemirror/codemirror.min.js" ) | $raw %]
+[% Asset.js( "lib/codemirror/yaml.min.js" ) | $raw %]
+[% Asset.js( "lib/codemirror/lint.min.js" ) | $raw %]
+[% Asset.js( "lib/linters/js-yaml.min.js" ) | $raw %]
+[% Asset.js( "lib/codemirror/yaml-lint.min.js" ) | $raw %]
 
-    [% IF contribute_job_id %]
-        <div class="dialog message">
-            <span>Contribution of the newly mapped items has been queued. You can follow its progress on the <a href="/cgi-bin/koha/admin/background_jobs.pl?op=view&amp;id=[% contribute_job_id | uri %]">job details page</a>. Items are sent to the central server by the INN-Reach task queue daemon.</span>
-        </div>
-    [% END %]
-
-    [% FOREACH pending IN pending_contributions %]
-        <div class="dialog alert">
-            <p>[<strong>[% pending.central_server | html %]</strong>] New item type mappings were added for <strong>[% pending.itypes.join(', ') | html %]</strong>. <strong>[% pending.count | html %]</strong> item(s) of these types match the contribution rules but haven't been contributed yet. Existing items are not contributed automatically.</p>
-            <form method="post">
-                <input type="hidden" name="class"          value="[% CLASS | html %]"/>
-                <input type="hidden" name="method"         value="configure"/>
-                <input type="hidden" name="op"             value="cud-contribute_itypes"/>
-                <input type="hidden" name="central_server" value="[% pending.central_server | html %]"/>
-                [% FOREACH itype IN pending.itypes %]
-                    <input type="hidden" name="itype" value="[% itype | html %]"/>
-                [% END %]
-                [% INCLUDE 'csrf-token.inc' %]
-                <button type="submit" class="btn btn-default">Contribute these items in the background</button>
-            </form>
-        </div>
-    [% END %]
-
-    <br/>
-          <div class="panel-heading">
-                  <h3 class="panel-title">Central servers</h3>
-      </div>
-      <div class="panel-body">
-        <form method="post">
-          <input type="hidden" name="class"  value="[% CLASS %]"/>
-          <input type="hidden" name="method" value="configure"/>
-          <input type="hidden" name="step"   value="configure"/>
-          <input type="hidden" name="save"   value="1"/>
-          <input type="hidden" name="op"     value="cud-save"/>
-          [% INCLUDE 'csrf-token.inc' %]
-          <div class="input-group">
-            <span class="input-group-addon" id="configuration_label">Configuration</span>
-            <textarea rows="200"
-                      columns="200"
-                      class="form-control"
-                      aria-describedby="configuration_label"
-                      name="configuration"
-                      id="configuration">[%- configuration -%]</textarea>
-          </div>
-          <br/>
-          <button type="submit" value="Save" class="btn btn-default" type="button">Save</button>
-        </form>
-  </div>
-
-
-
-    [% Asset.js( "lib/codemirror/yaml.min.js" ) | $raw %]
-    [% Asset.js( "lib/codemirror/lint.min.js" ) | $raw %]
-    [% Asset.js( "lib/linters/js-yaml.min.js" ) | $raw %]
-    [% Asset.js( "lib/codemirror/yaml-lint.min.js" ) | $raw %]
-
-    <script>
-        $( document ).ready( function () {
-            var editor = CodeMirror.fromTextArea( document.getElementById( "configuration" ), {
-                lineNumbers: true,
-                mode: 'text/x-yaml',
-                lineWrapping: false,
-                gutters: ["CodeMirror-lint-markers"],
-                lint: true
-            });
+<script nonce="[% Koha.CSPNonce | $raw %]">
+    // The wrapper loads jQuery in the footer, so don't rely on it here
+    document.addEventListener('DOMContentLoaded', function () {
+        CodeMirror.fromTextArea( document.getElementById('configuration'), {
+            lineNumbers: true,
+            mode: 'text/x-yaml',
+            lineWrapping: false,
+            gutters: [ 'CodeMirror-linenumbers', 'CodeMirror-lint-markers' ],
+            lint: true
         });
-    </script>
-    [% INCLUDE 'intranet-bottom.inc' %]
-  [% END %]
-  
+    });
+</script>
+
+[% END %]

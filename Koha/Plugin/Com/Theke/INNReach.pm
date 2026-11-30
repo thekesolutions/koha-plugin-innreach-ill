@@ -22,17 +22,22 @@ use base qw(Koha::Plugins::Base);
 use Encode;
 use List::MoreUtils qw(any);
 use Module::Metadata;
-use Mojo::JSON qw(decode_json encode_json);
+use Mojo::JSON qw(decode_json encode_json to_json);
 use YAML::XS;
 
 use C4::Context;
 use C4::Circulation qw(AddIssue AddReturn);
 use C4::Reserves    qw(AddReserve);
 
+use Koha::AuthorisedValues;
+use Koha::BiblioFrameworks;
 use Koha::Biblios;
+use Koha::ClassSources;
 use Koha::Database;
 use Koha::Items;
+use Koha::ItemTypes;
 use Koha::Libraries;
+use Koha::MarcSubfieldStructures;
 use Koha::Patron::Categories;
 use Koha::Patrons;
 
@@ -103,26 +108,38 @@ sub configure {
     my ( $self, $args ) = @_;
     my $cgi = $self->{'cgi'};
 
-    my $template = $self->get_template( { file => 'configure.tt' } );
+    # 'yaml' renders the raw YAML editor, anything else the form editor
+    my $view     = ( $cgi->param('view') // q{} ) eq 'yaml' ? 'yaml' : 'gui';
+    my $template = $self->get_template( { file => $view eq 'yaml' ? 'configure.tt' : 'configure_gui.tt' } );
 
     my $op = $cgi->param('op') // q{};
 
     my $pending_contributions;
     my $contribute_job_id;
     my @contribute_errors;
+    my $not_saved;
 
     if ( $op eq 'cud-save' ) {
 
-        # An unparseable previous configuration just means nothing to compare against
-        my $old_configuration = eval { $self->configuration } // {};
+        my $submitted = $cgi->param('configuration') // q{};
 
-        $self->store_data(
-            {
-                configuration => scalar $cgi->param('configuration'),
-            }
-        );
+        # Refuse location codes over the limit. Unparseable YAML is still saved, and reported below
+        my $new_configuration = eval { YAML::XS::Load( Encode::encode_utf8($submitted) ) };
+        my @save_errors =
+            ref $new_configuration eq 'HASH' ? @{ $self->library_location_errors($new_configuration) } : ();
 
-        $pending_contributions = $self->pending_contributions_for_new_itypes( { old => $old_configuration } );
+        if (@save_errors) {
+            $not_saved = $submitted;
+            push @contribute_errors, { code => 'configuration_not_saved' }, @save_errors;
+        } else {
+
+            # An unparseable previous configuration just means nothing to compare against
+            my $old_configuration = eval { $self->configuration } // {};
+
+            $self->store_data( { configuration => $submitted } );
+
+            $pending_contributions = $self->pending_contributions_for_new_itypes( { old => $old_configuration } );
+        }
     } elsif ( $op eq 'cud-contribute_itypes' ) {
 
         my $central_server = $cgi->param('central_server');
@@ -150,14 +167,24 @@ sub configure {
         }
     }
 
-    my $errors = $self->check_configuration;
-    push @{$errors}, @contribute_errors;
+    # Invalid YAML must not break the page, or it couldn't be fixed from here
+    my $errors = eval { $self->check_configuration } // [ { code => 'configuration_not_parseable', value => "$@" } ];
+    unshift @{$errors}, @contribute_errors;
 
     $template->param(
-        errors                => $errors,
-        configuration         => $self->retrieve_data('configuration'),
+        errors => $errors,
+
+        # A refused configuration goes back to the editor, so the changes are not lost
+        configuration         => $not_saved // $self->retrieve_data('configuration'),
         pending_contributions => $pending_contributions,
         contribute_job_id     => $contribute_job_id,
+        frameworks            => [ Koha::BiblioFrameworks->search( {}, { order_by => ['frameworktext'] } )->as_list ],
+
+        # Contribution rules are conditions on the items table
+        item_columns => [ sort Koha::Database->new->schema->source('Item')->columns ],
+
+        # Read by the form's JS. Escaped so the JSON can't close the <script> it sits in
+        item_column_values => to_json( $self->item_column_values ) =~ s{</}{<\\/}gr,
     );
 
     $self->output_html( $template->output() );
@@ -296,7 +323,8 @@ sub configuration {
         };
 
         # Reverse the local_to_central_patron_type key
-        my $local_to_central_patron_type = $configuration->{$centralServer}->{local_to_central_patron_type};
+        # A central server without patron type mappings must not break the whole configuration
+        my $local_to_central_patron_type = $configuration->{$centralServer}->{local_to_central_patron_type} // {};
         my %central_to_local_patron_type = reverse %{$local_to_central_patron_type};
         $configuration->{$centralServer}->{central_to_local_patron_type} = \%central_to_local_patron_type;
 
@@ -307,11 +335,128 @@ sub configuration {
         $configuration->{$centralServer}->{max_debt_blocks_holds}    //= 100;
         $configuration->{$centralServer}->{expiration_blocks_holds}  //= 1;
         $configuration->{$centralServer}->{restriction_blocks_holds} //= 1;
+
+        # Virtual items are not for loan (-1) unless a whole number is set. Koha would store
+        # anything else (e.g. the old sample value '-1 | null') as 0, available for loan
+        $configuration->{$centralServer}->{default_notforloan} = -1
+            unless is_valid_notforloan( $configuration->{$centralServer}->{default_notforloan} );
     }
 
     $configuration->{default_item_types} = \@default_item_types;
 
     return $configuration;
+}
+
+=head3 item_column_values
+
+    my $values = $plugin->item_column_values;
+
+Returns a hashref with the values each I<items> column can take, for the columns
+the default framework links to authorised values, libraries, item types or
+classification sources. Each value is a hashref with I<value> and I<label>.
+Used by the configuration form to offer the values of contribution rules.
+
+=cut
+
+sub item_column_values {
+    my ($self) = @_;
+
+    my $fields = Koha::MarcSubfieldStructures->search(
+        {
+            frameworkcode    => q{},
+            kohafield        => { -like => 'items.%' },
+            authorised_value => { '!='  => q{} },
+        }
+    );
+
+    my $columns_info = Koha::Database->new->schema->source('Item')->columns_info;
+
+    my %values;
+    while ( my $field = $fields->next ) {
+        my $column   = $field->kohafield =~ s/^items\.//r;
+        my $category = $field->authorised_value;
+        next unless $columns_info->{$column};
+
+        if ( $category eq 'branches' ) {
+            $values{$column} =
+                [ map { { value => $_->branchcode, label => $_->branchname } }
+                    Koha::Libraries->search( {}, { order_by => 'branchname' } )->as_list ];
+        } elsif ( $category eq 'itemtypes' ) {
+            $values{$column} =
+                [ map { { value => $_->itemtype, label => $_->translated_description } }
+                    Koha::ItemTypes->search_with_localization->as_list ];
+        } elsif ( $category eq 'cn_source' ) {
+            $values{$column} =
+                [ map { { value => $_->cn_source, label => $_->description } }
+                    Koha::ClassSources->search( {}, { order_by => 'description' } )->as_list ];
+        } else {
+            $values{$column} =
+                [ map { { value => $_->authorised_value, label => $_->lib } }
+                    Koha::AuthorisedValues->search( { category => $category }, { order_by => 'lib' } )->as_list ];
+        }
+
+        # Nothing to choose from: the form offers a text box instead
+        unless ( @{ $values{$column} } ) {
+            delete $values{$column};
+            next;
+        }
+
+        # Status columns (withdrawn, itemlost...) use 0 for 'none', which isn't an authorised value
+        unshift @{ $values{$column} }, { value => '0', label => 'None' }
+            if $columns_info->{$column}->{data_type} =~ /int/i
+            && !grep { $_->{value} eq '0' } @{ $values{$column} };
+    }
+
+    return \%values;
+}
+
+=head3 library_location_errors
+
+    my $errors = $plugin->library_location_errors( $configuration );
+
+Returns an arrayref of errors for I<library_to_location> location codes longer than
+the 5 characters allowed, in the I<$configuration> hashref.
+
+=cut
+
+sub library_location_errors {
+    my ( $self, $configuration ) = @_;
+
+    my @errors;
+    foreach my $central_server ( sort grep { $_ ne 'default_item_types' } keys %{$configuration} ) {
+        my $server = $configuration->{$central_server};
+        next unless ref $server eq 'HASH' && ref $server->{library_to_location} eq 'HASH';
+
+        my $library_to_location = $server->{library_to_location};
+        foreach my $library ( sort keys %{$library_to_location} ) {
+            my $location =
+                ref $library_to_location->{$library} eq 'HASH' ? $library_to_location->{$library}->{location} : undef;
+            push @errors,
+                {
+                code           => 'library_location_too_long',
+                central_server => $central_server,
+                library        => $library,
+                value          => $location,
+                }
+                if defined $location && length($location) > 5;
+        }
+    }
+
+    return \@errors;
+}
+
+=head3 is_valid_notforloan
+
+    my $valid = is_valid_notforloan( $value );
+
+Returns whether I<$value> is a usable I<default_notforloan>: a whole number.
+
+=cut
+
+sub is_valid_notforloan {
+    my ($value) = @_;
+
+    return defined $value && $value =~ /^-?\d+$/;
 }
 
 =head3 borrowing_commands
@@ -1862,6 +2007,19 @@ sub check_configuration {
     my $configuration   = $self->configuration;
     my @central_servers = grep { $_ ne 'default_item_types' } keys %{$configuration};
 
+    # configuration() replaces an invalid default_notforloan, so check the stored value
+    my $stored = @central_servers ? YAML::XS::Load( Encode::encode_utf8( $self->retrieve_data('configuration') ) ) : {};
+    foreach my $central_server (@central_servers) {
+        my $notforloan = $stored->{$central_server}->{default_notforloan};
+        push @errors,
+            {
+            code           => 'invalid_default_notforloan',
+            value          => $notforloan,
+            central_server => $central_server,
+            }
+            if defined $notforloan && !is_valid_notforloan($notforloan);
+    }
+
     foreach my $central_server (@central_servers) {
         push @errors,
             {
@@ -1879,6 +2037,8 @@ sub check_configuration {
             }
             unless Koha::Patron::Categories->find( $configuration->{$central_server}->{partners_category} );
     }
+
+    push @errors, @{ $self->library_location_errors($configuration) };
 
     foreach my $central_server (@central_servers) {
         my $library_to_location = $configuration->{$central_server}->{library_to_location};

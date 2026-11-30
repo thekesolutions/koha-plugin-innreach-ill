@@ -1,0 +1,1146 @@
+[% USE raw %]
+[% USE Asset %]
+[% USE Branches %]
+[% USE Categories %]
+[% USE ItemTypes %]
+[% USE AuthorisedValues %]
+[% USE Koha %]
+
+[%# The wrapper only takes a plain-text last crumb, so the section goes in the title %]
+[% WRAPPER 'wrapper-staff-tool-plugin.inc' method='config' plugin_title='INN-Reach › Configuration' %]
+
+<style nonce="[% Koha.CSPNonce | $raw %]">
+    .innreach-server .card-header { display: flex; align-items: center; gap: .5em; }
+    .innreach-server .card-header .server-name { max-width: 20em; }
+    .innreach-server .card-header .remove-server { margin-left: auto; }
+    .innreach-server .nav-tabs { margin-top: .5em; }
+    .innreach-server .mapping-table { width: auto; }
+    .innreach-server .mapping-table td { vertical-align: middle; }
+    .innreach-server .advanced-rule pre { max-width: 60em; white-space: pre-wrap; }
+    .innreach-server .rule-match { margin-bottom: .5em; }
+    .innreach-server .rule-values-cell { min-width: 25em; }
+    .innreach-server .rule-values-select { display: none; width: 100%; }
+    #servers .innreach-server { margin-bottom: 1.5em; }
+    #parse_error, #form_errors, #no_servers, #has_comments { display: none; }
+</style>
+
+<h1>INN-Reach configuration</h1>
+
+<div id="toolbar" class="btn-toolbar">
+    <button type="button" class="btn btn-default" id="add_server"><i class="fa fa-plus"></i> New central server</button>
+    <a class="btn btn-default" href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&method=configure&view=yaml"><i class="fa fa-code"></i> Edit as YAML</a>
+</div>
+
+[% SET view = 'gui' %]
+[% INCLUDE 'innreach_config_messages.inc' %]
+
+<div id="parse_error" class="dialog error">
+    The stored configuration is not valid YAML, so it cannot be edited with the form.
+    Please fix it using the <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&method=configure&view=yaml">YAML editor</a>.
+    <pre class="parse-error-detail"></pre>
+</div>
+
+<div id="has_comments" class="dialog message">
+    The stored configuration contains comments. Saving from this form will remove them.
+    To keep them, use the <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&method=configure&view=yaml">YAML editor</a>.
+</div>
+
+<div id="form_errors" class="dialog alert"><ul></ul></div>
+
+<form id="innreach_form" method="post">
+    <input type="hidden" name="class"  value="[% CLASS | html %]"/>
+    <input type="hidden" name="method" value="configure"/>
+    <input type="hidden" name="step"   value="configure"/>
+    <input type="hidden" name="view"   value="gui"/>
+    <input type="hidden" name="save"   value="1"/>
+    <input type="hidden" name="op"     value="cud-save"/>
+    [% INCLUDE 'csrf-token.inc' %]
+    <textarea name="configuration" id="configuration" hidden>[%- configuration | html -%]</textarea>
+
+    <div id="no_servers" class="page-section">
+        <p>No central servers are configured yet. Use <strong>New central server</strong> to add one.</p>
+    </div>
+
+    <div id="servers"></div>
+
+    <fieldset class="action">
+        <button type="submit" class="btn btn-primary" id="save_config">Save</button>
+    </fieldset>
+</form>
+
+[%# Option lists, cloned into the server forms by JS %]
+<template id="library_options">
+    <option value="">Choose a library</option>
+    [% FOREACH library IN Branches.all( unfiltered => 1, do_not_select_my_library => 1 ) %]
+        <option value="[% library.branchcode | html %]">[% library.branchname | html %] ([% library.branchcode | html %])</option>
+    [% END %]
+</template>
+<template id="category_options">
+    <option value="">Choose a patron category</option>
+    [% FOREACH category IN Categories.all() %]
+        <option value="[% category.categorycode | html %]">[% category.description | html %] ([% category.categorycode | html %])</option>
+    [% END %]
+</template>
+<template id="itemtype_options">
+    <option value="">Choose an item type</option>
+    [% FOREACH itemtype IN ItemTypes.Get() %]
+        <option value="[% itemtype.itemtype | html %]">[% itemtype.translated_description | html %] ([% itemtype.itemtype | html %])</option>
+    [% END %]
+</template>
+<template id="framework_options">
+    [%# The plugin falls back to FA when unset, and the Default framework ('') can't be chosen %]
+    <option value="">-- Plugin default (FA) --</option>
+    [% FOREACH framework IN frameworks %]
+        <option value="[% framework.frameworkcode | html %]">[% framework.frameworktext | html %] ([% framework.frameworkcode | html %])</option>
+    [% END %]
+</template>
+[%# Authorised values come from the item field mappings in the default framework %]
+<template id="ccode_options">
+    <option value="">-- None --</option>
+    [% FOREACH av IN AuthorisedValues.GetDescriptionsByKohaField( { kohafield => 'items.ccode' } ) %]
+        <option value="[% av.authorised_value | html %]">[% av.lib | html %] ([% av.authorised_value | html %])</option>
+    [% END %]
+</template>
+<template id="location_options">
+    <option value="">-- None --</option>
+    [% FOREACH av IN AuthorisedValues.GetDescriptionsByKohaField( { kohafield => 'items.location' } ) %]
+        <option value="[% av.authorised_value | html %]">[% av.lib | html %] ([% av.authorised_value | html %])</option>
+    [% END %]
+</template>
+<template id="notforloan_options">
+    <option value="">-- Plugin default (-1) --</option>
+    <option value="0">Available for loan (0)</option>
+    [% FOREACH av IN AuthorisedValues.GetDescriptionsByKohaField( { kohafield => 'items.notforloan' } ) %]
+        [% NEXT IF av.authorised_value == '0' %]
+        <option value="[% av.authorised_value | html %]">[% av.lib | html %] ([% av.authorised_value | html %])</option>
+    [% END %]
+</template>
+<template id="item_column_options">
+    <option value="">-- Choose a field --</option>
+    [% FOREACH column IN item_columns %]
+        <option value="[% column | html %]">[% column | html %]</option>
+    [% END %]
+</template>
+
+[%#
+    Central server form. __P__ is replaced with a unique prefix per server.
+    Fields carry data-key (dotted path into the server hash), data-type and,
+    for booleans, data-default (the value the plugin assumes when unset).
+%]
+<template id="server_template">
+    <div class="card innreach-server">
+        <div class="card-header">
+            <label class="mb-0" for="__P___name"><strong>Central server:</strong></label>
+            <input type="text" class="form-control server-name" id="__P___name" placeholder="e.g. d2ir" required/>
+            <button type="button" class="btn btn-default btn-sm remove-server"><i class="fa fa-trash"></i> Remove central server</button>
+        </div>
+        <div class="card-body">
+            <ul class="nav nav-tabs" role="tablist">
+                <li class="nav-item active" role="presentation">
+                    <a class="nav-link active" href="#__P___connection" data-innreach-tab role="tab">Central connection</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___partners" data-innreach-tab role="tab">Libraries and patrons</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___itypes" data-innreach-tab role="tab">Item types</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___contribution" data-innreach-tab role="tab">Contribution</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___virtual" data-innreach-tab role="tab">Virtual items</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___workflow" data-innreach-tab role="tab">Workflows</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___holds" data-innreach-tab role="tab">Holds</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___debug" data-innreach-tab role="tab">Debugging</a>
+                </li>
+            </ul>
+
+            <div class="tab-content">
+
+                <div class="tab-pane show active" id="__P___connection" role="tabpanel">
+                    <fieldset class="rows">
+                        <ol>
+                            <li>
+                                <label class="required">API base URL:</label>
+                                <input type="url" size="50" data-key="api_base_url" data-type="string" placeholder="https://rssandbox-api.iii.com"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Provided by Clarivate" data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>API token base URL:</label>
+                                <input type="url" size="50" data-key="api_token_base_url" data-type="string"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Base URL for requesting OAuth2 tokens. Defaults to the API base URL." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label class="required">Client ID:</label>
+                                <input type="text" size="40" data-key="client_id" data-type="string" autocomplete="off"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Provided by Clarivate" data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label class="required">Client secret:</label>
+                                <input type="password" size="40" data-key="client_secret" data-type="string" autocomplete="new-password"/>
+                                <button type="button" class="btn btn-link btn-sm toggle-secret"><i class="fa fa-eye"></i> Show</button>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Provided by Clarivate" data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label class="required">Local server code:</label>
+                                <input type="text" size="10" data-key="localServerCode" data-type="string"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="The code INN-Reach assigned to this Koha instance." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label class="required">Main agency:</label>
+                                <input type="text" size="10" data-key="mainAgency" data-type="string"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="The agency code INN-Reach assigned to this institution." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>Require patron authentication:</label>
+                                <input type="checkbox" data-key="require_patron_auth" data-type="bool" data-default="false"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Whether patrons need to enter their Koha credentials when requesting through INN-Reach." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                        </ol>
+                    </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___partners" role="tabpanel">
+                    <fieldset class="rows">
+                        <legend>Partners</legend>
+                        <ol>
+                            <li>
+                                <label class="required">Partners library:</label>
+                                <select data-key="partners_library_id" data-type="string" data-options="library_options"></select>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Library used for the ILL partner (agency) patrons." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label class="required">Partners category:</label>
+                                <select data-key="partners_category" data-type="string" data-options="category_options"></select>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Patron category used for the ILL partner (agency) patrons." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                        </ol>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <legend>Library to location</legend>
+                        <p class="hint">Maps the Koha libraries taking part in INN-Reach to their INN-Reach location codes (up to 5 characters). The description is shown in INN-Reach pickup location lists. Items from libraries not listed here are not contributed.</p>
+                        <table class="mapping-table" data-mapping="library_to_location">
+                            <thead><tr><th>Library</th><th>Location code</th><th>Description</th><th></th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <button type="button" class="btn btn-default btn-sm add-mapping-row"><i class="fa fa-plus"></i> Add library</button>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <legend>Local to central patron type</legend>
+                        <p class="hint">Maps Koha patron categories to INN-Reach central patron types.</p>
+                        <table class="mapping-table" data-mapping="local_to_central_patron_type">
+                            <thead><tr><th>Koha patron category</th><th>Central patron type</th><th></th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <button type="button" class="btn btn-default btn-sm add-mapping-row"><i class="fa fa-plus"></i> Add mapping</button>
+                    </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___itypes" role="tabpanel">
+                    <fieldset class="rows">
+                        <legend>Local to central item type (lending)</legend>
+                        <p class="hint">Maps Koha item types to INN-Reach central item types. Items of unmapped types are not contributed. When you add a mapping, saving offers to contribute the existing items of that type.</p>
+                        <table class="mapping-table" data-mapping="local_to_central_itype">
+                            <thead><tr><th>Koha item type</th><th>Central item type</th><th></th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <button type="button" class="btn btn-default btn-sm add-mapping-row"><i class="fa fa-plus"></i> Add mapping</button>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <legend>Central to local item type (borrowing)</legend>
+                        <p class="hint">Maps INN-Reach central item types to the Koha item type used for the virtual items created when borrowing. Unmapped values use the default item type.</p>
+                        <table class="mapping-table" data-mapping="central_to_local_itype">
+                            <thead><tr><th>Central item type</th><th>Koha item type</th><th></th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <button type="button" class="btn btn-default btn-sm add-mapping-row"><i class="fa fa-plus"></i> Add mapping</button>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <ol>
+                            <li>
+                                <label class="required">Default item type:</label>
+                                <select data-key="default_item_type" data-type="string" data-options="itemtype_options"></select>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Item type for virtual items when the central item type is not mapped. Items of this type are never contributed." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>Central item types without barcode:</label>
+                                <input type="text" size="40" data-key="no_barcode_central_itypes" data-type="list" data-format="integer"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Comma-separated list of central item types whose virtual items get no barcode." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                        </ol>
+                    </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___contribution" role="tabpanel">
+                    <fieldset class="rows">
+                        <ol>
+                            <li>
+                                <label>Contribution enabled:</label>
+                                <input type="checkbox" data-key="contribution.enabled" data-type="bool" data-default="false"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Send records and items to the central server. We recommend keeping it disabled until the rules below are set." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>Exclude empty records:</label>
+                                <input type="checkbox" data-key="contribution.exclude_empty_biblios" data-type="bool" data-default="true"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Don't contribute records that have no contributable items." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>Use holding library:</label>
+                                <input type="checkbox" data-key="contribution.use_holding_library" data-type="bool" data-default="false"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Use the item's holding library instead of its home library to pick the location code." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>Maximum retries:</label>
+                                <input type="number" min="0" step="1" data-key="contribution.max_retries" data-type="number" data-format="integer" placeholder="10"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="How many times the task queue retries a failed contribution before giving up." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                        </ol>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <legend>Included items</legend>
+                        <p class="hint">Only items matching these conditions are contributed. Each row matches items whose column has one of the listed (comma-separated) values. <strong>With no included or excluded items rules, every item is contributed.</strong></p>
+                        <div class="rule-editor" data-rule="contribution.included_items" data-default-match="all"></div>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <legend>Excluded items</legend>
+                        <p class="hint">Items matching these conditions are not contributed. Choose <strong>any</strong> to exclude an item as soon as one condition matches (saved as a <code>"-or":</code> block): with <strong>all</strong>, an item is only excluded when it matches every condition at once.</p>
+                        <div class="rule-editor" data-rule="contribution.excluded_items" data-default-match="any"></div>
+                    </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___virtual" role="tabpanel">
+                    <fieldset class="rows">
+                        <legend>Virtual items (borrowing)</legend>
+                        <ol>
+                            <li>
+                                <label>MARC framework:</label>
+                                <select data-key="default_marc_framework" data-type="string" data-options="framework_options"></select>
+                            </li>
+                            <li>
+                                <label>Collection code:</label>
+                                <select data-key="default_item_ccode" data-type="string" data-options="ccode_options"></select>
+                            </li>
+                            <li>
+                                <label>Location:</label>
+                                <select data-key="default_location" data-type="string" data-options="location_options"></select>
+                            </li>
+                            <li>
+                                <label>Not for loan:</label>
+                                <select data-key="default_notforloan" data-type="string" data-format="signed-integer" data-options="notforloan_options"></select>
+                            </li>
+                            <li>
+                                <label>Barcode normalizers:</label>
+                                <input type="text" size="40" data-key="default_barcode_normalizers" data-type="list"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Comma-separated list, applied in order. e.g. remove_all_spaces, trim" data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                        </ol>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <legend>Notes</legend>
+                        <ol>
+                            <li>
+                                <label>Check-in note:</label>
+                                <input type="text" size="60" data-key="default_checkin_note" data-type="string"/>
+                            </li>
+                            <li>
+                                <label>Hold note:</label>
+                                <input type="text" size="60" data-key="default_hold_note" data-type="string"/>
+                            </li>
+                            <li>
+                                <label>Set materials specified:</label>
+                                <input type="checkbox" data-key="materials_specified" data-type="bool" data-default="false"/>
+                            </li>
+                            <li>
+                                <label>Materials specified text:</label>
+                                <input type="text" size="60" data-key="default_materials_specified" data-type="string" placeholder="Additional processing required (ILL)"/>
+                            </li>
+                        </ol>
+                    </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___workflow" role="tabpanel">
+                    <fieldset class="rows">
+                        <legend>Borrowing</legend>
+                        <ol>
+                            <li>
+                                <label>Automatic item in transit:</label>
+                                <input type="checkbox" data-key="borrowing.automatic_item_in_transit" data-type="bool" data-default="false"/>
+                            </li>
+                            <li>
+                                <label>Automatic item receive:</label>
+                                <input type="checkbox" data-key="borrowing.automatic_item_receive" data-type="bool" data-default="false"/>
+                            </li>
+                        </ol>
+                    </fieldset>
+                    <fieldset class="rows">
+                        <legend>Lending</legend>
+                        <ol>
+                            <li>
+                                <label>Automatic final check-in:</label>
+                                <input type="checkbox" data-key="lending.automatic_final_checkin" data-type="bool" data-default="false"/>
+                            </li>
+                            <li>
+                                <label>Automatic item shipped:</label>
+                                <input type="checkbox" data-key="lending.automatic_item_shipped" data-type="bool" data-default="false"/>
+                            </li>
+                        </ol>
+                    </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___holds" role="tabpanel">
+                    <fieldset class="rows">
+                        <legend>Patron validation</legend>
+                        <ol>
+                            <li>
+                                <label>Debt blocks holds:</label>
+                                <input type="checkbox" data-key="debt_blocks_holds" data-type="bool" data-default="true"/>
+                            </li>
+                            <li>
+                                <label>Maximum debt:</label>
+                                <input type="number" min="0" step="any" data-key="max_debt_blocks_holds" data-type="number" placeholder="100"/>
+                            </li>
+                            <li>
+                                <label>Expiration blocks holds:</label>
+                                <input type="checkbox" data-key="expiration_blocks_holds" data-type="bool" data-default="true"/>
+                            </li>
+                            <li>
+                                <label>Restriction blocks holds:</label>
+                                <input type="checkbox" data-key="restriction_blocks_holds" data-type="bool" data-default="true"/>
+                            </li>
+                        </ol>
+                    </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___debug" role="tabpanel">
+                    <fieldset class="rows">
+                        <ol>
+                            <li>
+                                <label>Development mode:</label>
+                                <input type="checkbox" data-key="dev_mode" data-type="bool" data-default="false"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Skips the requests to the central server. Only for testing. Never enable in production." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>Debug mode:</label>
+                                <input type="checkbox" data-key="debug_mode" data-type="bool" data-default="false"/>
+                            </li>
+                            <li>
+                                <label>Debug requests:</label>
+                                <input type="checkbox" data-key="debug_requests" data-type="bool" data-default="false"/>
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="Log the requests sent to the central server." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                            <li>
+                                <label>Debug automatic item shipped:</label>
+                                <input type="checkbox" data-key="lending.automatic_item_shipped_debug" data-type="bool" data-default="false"/>
+                            </li>
+                            <li>
+                                <label>Retry delay:</label>
+                                <input type="number" min="0" step="1" data-key="default_retry_delay" data-type="number" data-format="integer" placeholder="120"/> seconds
+                                <i data-toggle="tooltip" data-bs-toggle="tooltip" title="How long the task queue waits before retrying a failed task." data-placement="right" data-bs-placement="right" class="fa fa-info-circle"></i>
+                            </li>
+                        </ol>
+                    </fieldset>
+                </div>
+
+            </div>
+        </div>
+    </div>
+</template>
+
+[%#
+    Mapping rows. .map-key is the hash key and .map-value its value. Fields with
+    data-format="integer" must hold whole numbers (INN-Reach central codes).
+%]
+<template id="library_to_location_row">
+    <tr>
+        <td><select class="map-key" data-options="library_options"></select></td>
+        <td><input type="text" class="map-location" size="12" maxlength="5"/></td>
+        <td><input type="text" class="map-description" size="30"/></td>
+        <td><button type="button" class="btn btn-link btn-sm remove-mapping-row"><i class="fa fa-trash"></i> Remove</button></td>
+    </tr>
+</template>
+<template id="local_to_central_patron_type_row">
+    <tr>
+        <td><select class="map-key" data-options="category_options"></select></td>
+        <td><input type="number" min="0" step="1" class="map-value" data-format="integer" size="6"/></td>
+        <td><button type="button" class="btn btn-link btn-sm remove-mapping-row"><i class="fa fa-trash"></i> Remove</button></td>
+    </tr>
+</template>
+<template id="local_to_central_itype_row">
+    <tr>
+        <td><select class="map-key" data-options="itemtype_options"></select></td>
+        <td><input type="number" min="0" step="1" class="map-value" data-format="integer" size="6"/></td>
+        <td><button type="button" class="btn btn-link btn-sm remove-mapping-row"><i class="fa fa-trash"></i> Remove</button></td>
+    </tr>
+</template>
+<template id="central_to_local_itype_row">
+    <tr>
+        <td><input type="number" min="0" step="1" class="map-key" data-format="integer" size="6"/></td>
+        <td><select class="map-value" data-options="itemtype_options"></select></td>
+        <td><button type="button" class="btn btn-link btn-sm remove-mapping-row"><i class="fa fa-trash"></i> Remove</button></td>
+    </tr>
+</template>
+
+[%# Contribution rules: a column and the values it must (or must not) have %]
+<template id="rule_editor_template">
+    <div class="rule-match">
+        <label>Items must match
+            <select class="rule-match-select">
+                <option value="all">all conditions</option>
+                <option value="any">any condition ("-or")</option>
+            </select>
+        </label>
+    </div>
+    <table class="mapping-table rule-table">
+        <thead><tr><th>Item column</th><th>Values</th><th></th></tr></thead>
+        <tbody></tbody>
+    </table>
+    <button type="button" class="btn btn-default btn-sm add-rule-row"><i class="fa fa-plus"></i> Add condition</button>
+</template>
+<template id="rule_row">
+    <tr>
+        <td><select class="rule-column" data-options="item_column_options"></select></td>
+        <td class="rule-values-cell">
+            <input type="text" class="rule-values" size="40" placeholder="e.g. FIC, NFIC"/>
+            <select class="rule-values-select" multiple="multiple" data-placeholder="Choose values"></select>
+        </td>
+        <td><button type="button" class="btn btn-link btn-sm remove-mapping-row"><i class="fa fa-trash"></i> Remove</button></td>
+    </tr>
+</template>
+<template id="advanced_rule_template">
+    <div class="advanced-rule">
+        <p class="hint">These rules use conditions the form can't edit. They are kept as they are when saving from this form. To change them, use the <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&method=configure&view=yaml">YAML editor</a>.</p>
+        <pre></pre>
+    </div>
+</template>
+
+[%# Values each items column can take, from the default framework (see item_column_values) %]
+<script type="application/json" id="item_column_values">[% item_column_values | $raw %]</script>
+
+[% Asset.js( "lib/linters/js-yaml.min.js" ) | $raw %]
+
+<script nonce="[% Koha.CSPNonce | $raw %]">
+    // The wrapper loads jQuery in the footer, so wait until the page has finished parsing
+    document.addEventListener('DOMContentLoaded', function () {
+        var server_counter = 0;
+
+        // BEGIN yaml helpers (pure functions, also run by t/ConfigureGuiYaml.t)
+
+        // Read YAML the way the plugin does (YAML::XS): plain scalars are strings,
+        // only '~', 'null' and empty values are null, and only 'true'/'false' are
+        // booleans. js-yaml's default schema reads numbers as JS numbers instead,
+        // which rounds big ones and reads leading zeros as octal (01234 became 668).
+        // Explicit !!int and !!float tags are accepted and kept as written too.
+        function as_written(s) { return s; }
+        var PERL_SCHEMA = new jsyaml.Schema({
+            include: [ jsyaml.FAILSAFE_SCHEMA ],
+            implicit: [
+                new jsyaml.Type('tag:yaml.org,2002:null', {
+                    kind: 'scalar',
+                    resolve: function (s) { return s === '' || s === '~' || s === 'null'; },
+                    construct: function () { return null; },
+                }),
+                new jsyaml.Type('tag:yaml.org,2002:bool', {
+                    kind: 'scalar',
+                    resolve: function (s) { return s === 'true' || s === 'false'; },
+                    construct: function (s) { return s === 'true'; },
+                }),
+            ],
+            explicit: [
+                new jsyaml.Type('tag:yaml.org,2002:int',   { kind: 'scalar', construct: as_written }),
+                new jsyaml.Type('tag:yaml.org,2002:float', { kind: 'scalar', construct: as_written }),
+            ],
+        });
+
+        function load_yaml(source) {
+            return jsyaml.load( source, { schema: PERL_SCHEMA } );
+        }
+
+        // JS objects list whole-number keys first, in numeric order, so take the
+        // order of the top level keys (the central servers) from the source instead
+        function top_level_keys(source, obj) {
+            var keys = [];
+            function add(k) { if ( obj.hasOwnProperty(k) && keys.indexOf(k) === -1 ) keys.push(k); }
+            String(source || '').split(/\r?\n/).forEach(function (line) {
+                if ( /^(---|\.\.\.)/.test(line) ) return;
+                var m = /^([^\s#][^#]*?):(?:\s|$)/.exec(line);
+                if ( !m ) return;
+                try { Object.keys( load_yaml( m[1] + ': x' ) || {} ).forEach(add); } catch (e) {}
+            });
+            Object.keys(obj).forEach(add);
+            return keys;
+        }
+
+        // YAML writer. jsyaml.dump (3.x) writes 'null' for blanks, quotes every string
+        // with a ':' (URLs) or that YAML 1.1 reads as a boolean ('NO') and quotes the
+        // numeric keys JS turns into strings, so the saved file looks nothing like
+        // the hand-written one. Write plain scalars whenever the plugin reads them
+        // back unchanged (checked with the same schema the plugin's YAML::XS follows).
+        function reads_back_as(source, check) {
+            try { return check( load_yaml(source) ); } catch (e) { return false; }
+        }
+
+        function yaml_key(key) {
+            key = String(key);
+            // Keys starting with '-' (SQL::Abstract operators such as -or) read fine plain,
+            // but are quoted so they don't look like list items
+            var plain = key !== '' && !/^-|[\r\n\t]/.test(key) && reads_back_as( key + ': x', function (r) {
+                return r && typeof r === 'object' && Object.keys(r).length === 1 && r.hasOwnProperty(key);
+            });
+            return plain ? key : JSON.stringify(key);
+        }
+
+        function yaml_scalar(value) {
+            if ( value === null || value === undefined ) return '';
+            if ( typeof value === 'boolean' || typeof value === 'number' ) return String(value);
+            var s = String(value);
+            var plain = s !== '' && !/[\r\n\t]/.test(s) && reads_back_as( 'x: ' + s, function (r) {
+                return r && r.x === s;
+            });
+            // JSON strings are valid YAML double-quoted scalars
+            return plain ? s : JSON.stringify(s);
+        }
+
+        function is_map(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+
+        // The indentation of the first indented line, so saving keeps the width the
+        // configuration was written with (2 if there is none)
+        function detect_indent(source) {
+            var lines = String(source || '').split(/\r?\n/);
+            for ( var i = 0; i < lines.length; i++ ) {
+                var m = /^( +)[^\s#]/.exec(lines[i]);
+                if ( m ) return Math.min( m[1].length, 8 );
+            }
+            return 2;
+        }
+
+        // pad: the indentation of obj's keys, ind: one indentation step
+        function yaml_lines(obj, pad, out, keys, ind) {
+            ( keys || Object.keys(obj) ).forEach(function (k) {
+                var v   = obj[k];
+                var key = pad + yaml_key(k) + ':';
+                if ( Array.isArray(v) ) {
+                    if ( !v.length ) return out.push(key + ' []');
+                    out.push(key);
+                    var dash = pad + ind + '- ';
+                    v.forEach(function (item) {
+                        if ( is_map(item) && Object.keys(item).length ) {
+                            // The map's keys line up after the dash
+                            var sub = yaml_lines(item, pad + ind + '  ', [], null, ind);
+                            sub[0] = dash + sub[0].replace(/^\s+/, '');
+                            Array.prototype.push.apply(out, sub);
+                        } else {
+                            // Nested lists and empty maps go in flow style (JSON is valid YAML)
+                            out.push( dash + ( item !== null && typeof item === 'object' ? JSON.stringify(item) : yaml_scalar(item) ) );
+                        }
+                    });
+                } else if ( is_map(v) ) {
+                    if ( !Object.keys(v).length ) return out.push(key + ' {}');
+                    out.push(key);
+                    yaml_lines(v, pad + ind, out, null, ind);
+                } else {
+                    var s = yaml_scalar(v);
+                    out.push( s === '' ? key : key + ' ' + s );
+                }
+            });
+            return out;
+        }
+
+        // keys: the order of the top level keys, Object.keys(obj) if not passed
+        // indent: spaces per level, 2 if not passed
+        function to_yaml(obj, keys, indent) {
+            var ind = new Array( ( indent || 2 ) + 1 ).join(' ');
+            return [ '---' ].concat( yaml_lines(obj, '', [], keys, ind) ).join('\n') + '\n';
+        }
+
+        // END yaml helpers
+
+        function get_path(obj, path) {
+            return path.split('.').reduce(function (o, k) {
+                return ( o && typeof o === 'object' ) ? o[k] : undefined;
+            }, obj);
+        }
+
+        function has_path(obj, path) {
+            var keys = path.split('.');
+            var last = keys.pop();
+            var parent = keys.length ? get_path(obj, keys.join('.')) : obj;
+            return !!parent && typeof parent === 'object' && Object.prototype.hasOwnProperty.call(parent, last);
+        }
+
+        function set_path(obj, path, value) {
+            var keys = path.split('.');
+            var last = keys.pop();
+            keys.forEach(function (k) {
+                if ( !obj[k] || typeof obj[k] !== 'object' ) obj[k] = {};
+                obj = obj[k];
+            });
+            obj[last] = value;
+        }
+
+        function delete_path(obj, path) {
+            var keys = path.split('.');
+            var last = keys.pop();
+            var parent = keys.length ? get_path(obj, keys.join('.')) : obj;
+            if ( parent && typeof parent === 'object' ) {
+                delete parent[last];
+                // Don't leave an empty 'contribution:' (etc.) behind
+                if ( keys.length && !Object.keys(parent).length ) delete_path(obj, keys.join('.'));
+            }
+        }
+
+        // Mirrors Perl truthiness, which is how the plugin reads these flags
+        function perl_truthy(v) {
+            return !( v === undefined || v === null || v === false || v === '' || v === 0 || v === '0' );
+        }
+
+        function is_integer(v) { return /^\d+$/.test(String(v)); }
+
+        function fill_options(select) {
+            var source = $(select).data('options');
+            if ( source ) $(select).html( $('#' + source).html() );
+        }
+
+        // Keep values that point to codes not defined in Koha instead of silently dropping them
+        function set_select_value(select, value, missing_label) {
+            value = ( value === undefined || value === null ) ? '' : String(value);
+            if ( value !== '' && $(select).find('option').filter(function () { return this.value === value; }).length === 0 ) {
+                $(select).append( $('<option>').val(value).text(value + ' (' + ( missing_label || 'not defined in Koha' ) + ')') );
+            }
+            $(select).val(value);
+        }
+
+        function set_field_value($field, value) {
+            if ( $field.is('select') ) set_select_value($field, value);
+            else $field.val( value == null ? '' : value );
+        }
+
+        function add_mapping_row(table, key, value) {
+            var mapping = $(table).data('mapping');
+            var $row = $( $.trim( $('#' + mapping + '_row').html() ) );
+            $row.find('select[data-options]').each(function () { fill_options(this); });
+
+            set_field_value( $row.find('.map-key'), key );
+            if ( mapping === 'library_to_location' ) {
+                $row.find('.map-location').val( value && value.location != null ? value.location : '' );
+                $row.find('.map-description').val( value && value.description != null ? value.description : '' );
+            } else {
+                set_field_value( $row.find('.map-value'), value );
+            }
+
+            $(table).find('tbody').append($row);
+        }
+
+        // Contribution rules the form can edit: { column: value } or { column: [ values ] },
+        // which SQL::Abstract reads as 'column IN (values)', the columns ANDed together, or
+        // the same wrapped in { "-or": { ... } } to OR them. Anything else (operators,
+        // nested conditions, NULL) is shown read-only and kept as it is.
+        function is_scalar(v) { return v !== null && typeof v !== 'object'; }
+
+        function is_simple_rule(rule) {
+            if ( rule === undefined || rule === null ) return true;
+            if ( !is_map(rule) ) return false;
+            return Object.keys(rule).every(function (column) {
+                var v = rule[column];
+                return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(column)
+                    && ( is_scalar(v) || ( Array.isArray(v) && v.length && v.every(is_scalar) ) );
+            });
+        }
+
+        // Returns { match: 'all' | 'any' | null, columns: { column: values } }, or null
+        // when the form can't edit the rule
+        function rule_parts(rule) {
+            if ( rule === undefined || rule === null ) return { match: null, columns: {} };
+            if ( is_map(rule) ) {
+                var keys = Object.keys(rule);
+                if ( keys.length === 1 && keys[0] === '-or' && is_map( rule['-or'] ) && is_simple_rule( rule['-or'] ) ) {
+                    return { match: 'any', columns: rule['-or'] };
+                }
+                if ( is_simple_rule(rule) ) return { match: 'all', columns: rule };
+            }
+            return null;
+        }
+
+        function setup_rule_editor($editor, rule) {
+            var parts = rule_parts(rule);
+            if ( !parts ) {
+                var $advanced = $( $.trim( $('#advanced_rule_template').html() ) );
+                // Wrapped in its key, as the rule may be a list (OR) rather than a hash
+                var shown = {};
+                shown[ $editor.data('rule').split('.').pop() ] = rule;
+                $advanced.find('pre').text( to_yaml(shown).replace(/^---\n/, '') );
+                $editor.addClass('read-only').append($advanced);
+                return;
+            }
+            $editor.append( $( $('#rule_editor_template').html() ) );
+            $editor.find('.rule-match-select').val( parts.match || $editor.data('default-match') || 'all' );
+            Object.keys( parts.columns ).forEach(function (column) {
+                add_rule_row( $editor, column, parts.columns[column] );
+            });
+        }
+
+        function add_rule_row($editor, column, values) {
+            var $row = $( $.trim( $('#rule_row').html() ) );
+            var $column = $row.find('.rule-column');
+            fill_options($column);
+            // A column the list doesn't have (e.g. 'me.ccode') is kept as it is
+            set_select_value( $column, column, 'not an items column' );
+            $editor.find('tbody').append($row);
+            set_rule_values( $row, column, values == null ? [] : [].concat(values).map(String) );
+        }
+
+        // Values each items column can take (authorised values, libraries, item types)
+        var column_values = JSON.parse( document.getElementById('item_column_values').textContent || '{}' );
+
+        // Columns with known values get a multi-select, the others a comma-separated text box
+        function set_rule_values($row, column, values) {
+            var $input  = $row.find('.rule-values');
+            var $select = $row.find('.rule-values-select');
+            var known   = column_values[column];
+
+            if ( $select.hasClass('select2-hidden-accessible') ) $select.select2('destroy');
+
+            if ( !known ) {
+                $select.hide().empty();
+                $input.val( values.join(', ') ).show();
+                $row.data('uses-select', false);
+                return;
+            }
+
+            $select.empty();
+            known.forEach(function (v) {
+                $select.append( $('<option>').val(v.value).text( ( v.label || v.value ) + ' (' + v.value + ')' ) );
+            });
+            // Keep values Koha doesn't define instead of silently dropping them
+            values.forEach(function (value) {
+                if ( !known.some(function (v) { return String(v.value) === value; }) ) {
+                    $select.append( $('<option>').val(value).text( value + ' (not defined in Koha)' ) );
+                }
+            });
+            $select.val(values);
+            $input.hide().val('');
+            $select.show();
+            $row.data('uses-select', true);
+            // Rows of a new server are built before it is added to the page; add_server starts them
+            if ( document.body.contains( $select[0] ) ) start_values_select2($select);
+        }
+
+        function start_values_select2($select) {
+            if ( !$.fn.select2 ) return;
+            if ( $select.hasClass('select2-hidden-accessible') ) $select.select2('destroy');
+            $select.select2({ width: '100%', placeholder: $select.data('placeholder'), allowClear: true });
+        }
+
+        function rule_row_values($row) {
+            if ( $row.data('uses-select') ) return ( $row.find('.rule-values-select').val() || [] ).map(String);
+            return $row.find('.rule-values').val().split(',').map($.trim).filter(function (v) { return v !== ''; });
+        }
+
+        function read_rule_editor($editor, name, label, errors) {
+            var rule = {};
+            $editor.find('tbody tr').each(function () {
+                var column = $.trim( $(this).find('.rule-column').val() || '' );
+                var values = rule_row_values( $(this) );
+                if ( column === '' && !values.length ) return;
+                if ( column === '' || !values.length ) {
+                    errors.push( name + ': ' + label + " conditions need both a column and at least one value." );
+                    return;
+                }
+                if ( !/^[A-Za-z_][A-Za-z0-9_.]*$/.test(column) ) {
+                    errors.push( name + ': ' + label + " column '" + column + "' is not a valid column name." );
+                    return;
+                }
+                if ( rule.hasOwnProperty(column) ) errors.push( name + ': ' + label + " has more than one condition on " + column + "." );
+                rule[column] = values.length === 1 ? values[0] : values;
+            });
+            if ( Object.keys(rule).length && $editor.find('.rule-match-select').val() === 'any' ) {
+                return { '-or': rule };
+            }
+            return rule;
+        }
+
+        function add_server(name, data) {
+            var prefix = 'server' + (++server_counter);
+            var html   = $('#server_template').html().replace(/__P__/g, prefix);
+            var $server = $( $.trim(html) );
+
+            data = ( data && typeof data === 'object' ) ? data : {};
+            $server.data('original', JSON.parse(JSON.stringify(data)));
+            $server.find('.server-name').val(name || '');
+
+            $server.find('select[data-options]').each(function () { fill_options(this); });
+
+            $server.find('[data-key]').each(function () {
+                var $field = $(this);
+                var key    = $field.data('key');
+                var type   = $field.data('type');
+                var value  = get_path(data, key);
+
+                // Tie each label to its field
+                var id = prefix + '_' + key.replace(/\./g, '_');
+                $field.attr('id', id);
+                $field.closest('li').children('label').attr('for', id);
+
+                if ( type === 'bool' ) {
+                    $field.prop('checked', value === undefined ? $field.data('default') === true : perl_truthy(value));
+                } else if ( type === 'list' ) {
+                    $field.val( Array.isArray(value) ? value.join(', ') : ( value == null ? '' : value ) );
+                } else {
+                    set_field_value($field, value);
+                }
+            });
+
+            $server.find('table[data-mapping]').each(function () {
+                var table   = this;
+                var mapping = get_path(data, $(table).data('mapping')) || {};
+                Object.keys(mapping).forEach(function (k) { add_mapping_row(table, k, mapping[k]); });
+            });
+
+            $server.find('.rule-editor').each(function () {
+                setup_rule_editor( $(this), get_path(data, $(this).data('rule')) );
+            });
+
+            $('#servers').append($server);
+            // Queued after Koha's js/select2.js ready handler, which runs .select2() on every
+            // '.select2' element: started before it, our boxes (class 'select2') would be wrapped again
+            $(function () {
+                $server.find('.rule-table tbody tr').each(function () {
+                    if ( $(this).data('uses-select') ) start_values_select2( $(this).find('.rule-values-select') );
+                });
+            });
+            // Bootstrap 5 (Koha 24.11+) or 3 (24.05); without either the title still shows
+            var $tooltips = $server.find('[data-bs-toggle="tooltip"]');
+            if ( window.bootstrap && bootstrap.Tooltip && bootstrap.Tooltip.getOrCreateInstance ) {
+                $tooltips.each(function () { bootstrap.Tooltip.getOrCreateInstance(this); });
+            } else if ( $.fn.tooltip ) {
+                $tooltips.tooltip();
+            }
+            $('#no_servers').hide();
+            return $server;
+        }
+
+        function read_server($server, errors) {
+            var name     = $.trim( $server.find('.server-name').val() );
+            var original = $server.data('original') || {};
+            var data     = JSON.parse(JSON.stringify(original));
+
+            if ( name === '' ) errors.push("Every central server needs a code.");
+            else if ( name === 'default_item_types' ) errors.push("'default_item_types' is reserved and can't be used as a central server code.");
+
+            $server.find('[data-key]').each(function () {
+                var $field = $(this);
+                var key    = $field.data('key');
+                var type   = $field.data('type');
+                var label  = $.trim( $field.closest('li').children('label').text() ).replace(/:$/, '');
+
+                if ( type === 'bool' ) {
+                    var checked = $field.prop('checked');
+                    // Don't write out a flag the user left at the plugin's default
+                    if ( !has_path(original, key) && checked === ( $field.data('default') === true ) ) return;
+                    set_path(data, key, checked);
+                    return;
+                }
+
+                var raw = $.trim( $field.val() || '' );
+                if ( raw === '' ) {
+                    // Keep explicit empty entries (e.g. 'default_location:') as they were
+                    if ( has_path(original, key) && get_path(original, key) === null ) set_path(data, key, null);
+                    else delete_path(data, key);
+                    return;
+                }
+
+                // Numbers are kept as typed: they are written unquoted, which the plugin
+                // reads the same, and converting them to JS numbers would round big ones
+                var value = raw;
+                if ( type === 'number' ) {
+                    if ( isNaN( Number(raw) ) ) errors.push( name + ': ' + label + " must be a number." );
+                    else if ( $field.data('format') === 'integer' && !is_integer(raw) ) errors.push( name + ': ' + label + " must be a whole number." );
+                } else if ( $field.data('format') === 'signed-integer' ) {
+                    // e.g. not for loan values, which Koha would store as 0 if not a number
+                    if ( !/^-?\d+$/.test(raw) ) errors.push( name + ': ' + label + " must be a whole number, not '" + raw + "'." );
+                } else if ( type === 'list' ) {
+                    value = raw.split(',').map($.trim).filter(function (v) { return v !== ''; });
+                    if ( $field.data('format') === 'integer' && !value.every(is_integer) ) errors.push( name + ': ' + label + " must be whole numbers." );
+                }
+                set_path(data, key, value);
+            });
+
+            $server.find('table[data-mapping]').each(function () {
+                var mapping_key  = $(this).data('mapping');
+                var original_map = get_path(original, mapping_key) || {};
+                var legend       = $.trim( $(this).closest('fieldset').children('legend').text() );
+                var mapping      = {};
+
+                $(this).find('tbody tr').each(function () {
+                    var $row = $(this);
+                    var key  = $.trim( $row.find('.map-key').val() || '' );
+
+                    if ( mapping_key === 'library_to_location' ) {
+                        var location    = $.trim( $row.find('.map-location').val() );
+                        var description = $.trim( $row.find('.map-description').val() );
+                        if ( key === '' && location === '' && description === '' ) return;
+                        if ( key === '' ) {
+                            errors.push( name + ': ' + "Library to location rows need a library." );
+                            return;
+                        }
+                        if ( location === '' || description === '' ) {
+                            errors.push( name + ': ' + "Library " + key + " needs both a location code and a description." );
+                        }
+                        if ( location.length > 5 ) {
+                            errors.push( name + ': ' + "Library " + key + " has a location code longer than 5 characters (" + location + ")." );
+                        }
+                        if ( mapping.hasOwnProperty(key) ) errors.push( name + ': ' + "Library " + key + " is mapped more than once." );
+                        // Preserve any extra attributes the entry already had
+                        mapping[key] = $.extend( {}, original_map[key] || {}, { location: location, description: description } );
+                        return;
+                    }
+
+                    var $value = $row.find('.map-value');
+                    var value  = $.trim( $value.val() || '' );
+                    if ( key === '' && value === '' ) return;
+                    if ( key === '' || value === '' ) {
+                        errors.push( name + ': ' + legend + " rows need both columns filled in." );
+                        return;
+                    }
+                    if ( ( $row.find('.map-key').data('format') === 'integer' && !is_integer(key) )
+                      || ( $value.data('format') === 'integer' && !is_integer(value) ) ) {
+                        errors.push( name + ': ' + legend + ": central codes must be whole numbers." );
+                        return;
+                    }
+                    if ( mapping.hasOwnProperty(key) ) errors.push( name + ': ' + legend + ": " + key + " is mapped more than once." );
+                    mapping[key] = value;
+                });
+
+                if ( Object.keys(mapping).length ) set_path(data, mapping_key, mapping);
+                else delete_path(data, mapping_key);
+            });
+
+            $server.find('.rule-editor').each(function () {
+                var $editor = $(this);
+                if ( $editor.hasClass('read-only') ) return;    // kept as loaded
+                var rule_key = $editor.data('rule');
+                var label    = $.trim( $editor.closest('fieldset').children('legend').text() );
+                var rule     = read_rule_editor( $editor, name, label, errors );
+                if ( Object.keys(rule).length ) set_path(data, rule_key, rule);
+                else delete_path(data, rule_key);
+            });
+
+            return { name: name, data: data };
+        }
+
+        function show_errors(errors) {
+            var $list = $('#form_errors ul').empty();
+            errors.forEach(function (e) { $list.append( $('<li>').text(e) ); });
+            $('#form_errors').toggle(errors.length > 0);
+            if ( errors.length ) $('html, body').scrollTop( $('#form_errors').offset().top - 100 );
+        }
+
+        // Initial load
+        var configuration;
+        var indent = detect_indent( $('#configuration').val() );
+        try {
+            configuration = load_yaml( $('#configuration').val() );
+        } catch (e) {
+            $('#parse_error .parse-error-detail').text(e.message);
+            $('#parse_error').show();
+            $('#innreach_form, #add_server').hide();
+            return;
+        }
+
+        // Comments don't survive parsing, so warn before they get dropped
+        if ( /(^|\s)#/m.test( $('#configuration').val() ) ) $('#has_comments').show();
+
+        if ( is_map(configuration) ) {
+            top_level_keys( $('#configuration').val(), configuration ).forEach(function (server) {
+                add_server(server, configuration[server]);
+            });
+        }
+        if ( !$('#servers .innreach-server').length ) $('#no_servers').show();
+
+        // Events
+        $('#add_server').on('click', function () {
+            var $server = add_server('', {});
+            $server.find('.server-name').focus();
+        });
+
+        // Tabs are switched here, not by Bootstrap: Koha 24.05 loads Bootstrap 3's
+        // JavaScript and 24.11+ Bootstrap 5's, which expect different markup. The
+        // classes set suit the CSS of both.
+        $('#servers').on('click', '[data-innreach-tab]', function (e) {
+            e.preventDefault();
+            var $tab   = $(this);
+            var $tabs  = $tab.closest('.nav-tabs');
+            var $panes = $tabs.siblings('.tab-content').children('.tab-pane');
+            $tabs.find('li, .nav-link').removeClass('active');
+            $tab.addClass('active').closest('li').addClass('active');
+            $panes.removeClass('active show');
+            $panes.filter( $tab.attr('href') ).addClass('active show');
+        });
+
+        $('#servers').on('click', '.remove-server', function () {
+            var $server = $(this).closest('.innreach-server');
+            var name = $server.find('.server-name').val();
+            if ( confirm( "Remove central server '" + name + "' from the configuration? This takes effect when you save." ) ) {
+                $server.remove();
+                if ( !$('#servers .innreach-server').length ) $('#no_servers').show();
+            }
+        });
+
+        $('#servers').on('click', '.add-mapping-row', function () {
+            add_mapping_row( $(this).siblings('table[data-mapping]') );
+        });
+
+        $('#servers').on('click', '.add-rule-row', function () {
+            add_rule_row( $(this).closest('.rule-editor') );
+        });
+
+        // Switch between the multi-select and the text box, keeping the values chosen so far
+        $('#servers').on('change', '.rule-column', function () {
+            var $row = $(this).closest('tr');
+            set_rule_values( $row, $(this).val(), rule_row_values($row) );
+        });
+
+        $('#servers').on('click', '.remove-mapping-row', function () {
+            $(this).closest('tr').remove();
+        });
+
+        $('#servers').on('click', '.toggle-secret', function () {
+            var $input = $(this).siblings('input');
+            var show   = $input.attr('type') === 'password';
+            $input.attr('type', show ? 'text' : 'password');
+            $(this).html( show ? '<i class="fa fa-eye-slash"></i> ' + "Hide" : '<i class="fa fa-eye"></i> ' + "Show" );
+        });
+
+        $('#innreach_form').on('submit', function (e) {
+            var errors = [];
+            var result = {};
+            var order  = [];
+
+            $('#servers .innreach-server').each(function () {
+                var server = read_server( $(this), errors );
+                if ( server.name === '' ) return;
+                if ( result.hasOwnProperty(server.name) ) errors.push( "Central server '" + server.name + "' is defined more than once." );
+                else order.push(server.name);
+                result[server.name] = server.data;
+            });
+
+            show_errors(errors);
+            if ( errors.length ) {
+                e.preventDefault();
+                return false;
+            }
+
+            $('#configuration').val( order.length ? to_yaml(result, order, indent) : '' );
+        });
+    });
+</script>
+
+[% END %]
+[%# After the wrapper, so it loads after jQuery (the wrapper loads it in the footer) %]
+[% INCLUDE 'select2.inc' %]
