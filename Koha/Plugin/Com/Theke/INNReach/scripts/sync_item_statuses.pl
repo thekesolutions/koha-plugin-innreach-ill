@@ -25,6 +25,7 @@ use Getopt::Long;
 use List::MoreUtils qw(any);
 use Try::Tiny       qw(catch try);
 
+use Koha::Items;
 use Koha::Plugin::Com::Theke::INNReach;
 
 binmode STDOUT, ':encoding(UTF-8)';
@@ -63,7 +64,13 @@ sub print_usage {
 Options:
 
     --central_server       Contribute to the specified central server (mandatory)
-    --where                SQL WHERE conditions on items [NOT IMPLEMENTED]
+    --where "condition"    Only sync contributed items matching these conditions on `items`
+                           table columns (_SQL_ `WHERE` syntax)
+
+Examples:
+
+    --where "itype='DVD'"
+    --where "homebranch='CPL' AND itemlost=0"
 
 _USAGE_
 }
@@ -78,16 +85,25 @@ unless ( any { $_ eq $central_server } $plugin->central_servers ) {    # valid?
 
 my $contribution = $plugin->contribution($central_server);
 
-my $dbh = C4::Context->dbh;
+my @item_ids;
 
-my $contributed_items_table = $plugin->get_qualified_table_name('contributed_items');
+if ($where) {
 
-my @item_ids = map { $_->[0] } $dbh->selectall_array(
-    qq{
-    SELECT item_id FROM $contributed_items_table
-    WHERE central_server = ?;
-}, undef, $central_server
-);
+    # Items deleted from Koha can't match the conditions, so they are left out here
+    @item_ids = $contribution->filter_items_by_contributed( { items => Koha::Items->search( \[$where] ) } )
+        ->get_column('itemnumber');
+} else {
+    my $dbh = C4::Context->dbh;
+
+    my $contributed_items_table = $plugin->get_qualified_table_name('contributed_items');
+
+    @item_ids = map { $_->[0] } $dbh->selectall_array(
+        qq{
+        SELECT item_id FROM $contributed_items_table
+        WHERE central_server = ?;
+    }, undef, $central_server
+    );
+}
 
 if ( scalar @item_ids > 0 ) {
     print STDOUT "# Syncing items:\n";

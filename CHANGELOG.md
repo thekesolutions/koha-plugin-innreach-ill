@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - [#28] Configuration page now reports items pending contribution after new `local_to_central_itype` mappings are saved, with a button to queue their contribution in a background job
+- [#27] `sync_item_statuses.pl` now honours `--where`, to only sync contributed items matching conditions on `items` columns
 
 ### Fixed
 - [#28] An item with a missing item type or library mapping no longer blocks contribution of the other items on the same record

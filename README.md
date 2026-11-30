@@ -352,6 +352,18 @@ restricted to the affected records. For example, for a newly mapped `DVD` item t
 
 Note that this decontributes and recontributes each matching record in full.
 
+To only refresh the circulation status of already contributed items, use `sync_item_statuses.pl`.
+It also accepts `--where`, with conditions on `items` table columns:
+
+```shell
+  $ PERL5LIB=/usr/share/koha/lib:. perl \
+                Koha/Plugin/Com/Theke/INNReach/scripts/sync_item_statuses.pl \
+                --central_server d2ir \
+                --where "itype='DVD'"
+```
+
+Without `--where` it syncs every item contributed to the central server.
+
 ## Slip printing
 
 The plugin implements the `notices_content` hook to make ILL-related information available to notices.
