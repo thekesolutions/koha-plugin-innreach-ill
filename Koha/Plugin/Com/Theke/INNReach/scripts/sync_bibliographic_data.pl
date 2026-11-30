@@ -136,7 +136,7 @@ while ( my $biblio = $biblios->next ) {
     my $contributable_items = $contribution->filter_items_by_contributable( { items => $biblio->items } );
 
     if ( $contributable_items->count > 0
-        || !$plugin->configuration->{$central_server}->{contribution}->{exclude_empty_biblios} )
+        || !$contribution->exclude_empty_biblios )
     {
 
         $plugin->schedule_task(

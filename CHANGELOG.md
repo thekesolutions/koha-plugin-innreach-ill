@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#27] `sync_item_statuses.pl` now honours `--where`, to only sync contributed items matching conditions on `items` columns
 
 ### Fixed
+- [#29] `exclude_empty_biblios` now defaults to `true` everywhere. When unset, deleting a record's last item left the record on the central server and `sync_bibliographic_data.pl` contributed empty records. A record is now also removed when its last contributable item stops matching the contribution rules
 - [#30] `require_patron_auth: true` is honoured again. It was ignored since the switch to `YAML::XS`, so patrons were never asked for their passcode. **Sites with `require_patron_auth: true` will start requiring it after upgrading.**
 - The configuration no longer fails to load when a central server has no `local_to_central_patron_type` mapping
 - The configuration page no longer errors out on unparseable YAML, so it can be fixed from the YAML editor

@@ -192,6 +192,10 @@ d2ir:
 * **central_to_local_itype**: Hash for mapping central server's item types into locally defined ones. This is useful for being able to define special circ rules for each material type that comes via ILL. It defaults to the value from **default_item_type** if not defined.
 * **local_to_central_patron_type**: Hash for mapping Koha's patron categories into INN-Reach-defined ones. See the [kick-off checklist](#kick-off-checklist).
 * **contribution**: Data contribution specific settings. *max_retries* defines how many retries are to be accepted before failing to contribute a record/item.
+  *exclude_empty_biblios* (default `true`) keeps records with no contributable items off the central server:
+  they are not contributed, and a contributed record is removed once its last contributable item is
+  deleted or stops matching the contribution rules. Set it to `false` to contribute every record, with
+  or without items.
   *included_items* and *excluded_items* are [SQL::Abstract](https://metacpan.org/pod/SQL::Abstract)
   conditions on the `items` table. The columns in a block are ANDed: the `included_items` example
   above only contributes items with one of those `ccode` values **and** one of those biblionumbers.

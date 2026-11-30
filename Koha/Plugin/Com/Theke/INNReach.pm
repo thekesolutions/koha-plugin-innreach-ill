@@ -1011,7 +1011,7 @@ sub after_item_action {
                 );
             } elsif ( $contribution->is_item_contributed( { item_id => $item_id } ) ) {
 
-                # Item was contributed but now shouldn't be (e.g., checked out) - schedule de-contribution
+                # Item was contributed but no longer matches the contribution rules - schedule de-contribution
                 $self->schedule_task(
                     {
                         action         => 'delete',
@@ -1021,6 +1021,10 @@ sub after_item_action {
                         status         => 'queued',
                     }
                 );
+
+                # Do it after inserting the item de-contribution
+                $self->_schedule_empty_biblio_decontribution(
+                    { central_server => $central_server, biblio_id => $item->biblionumber } );
             }
         } else {
 
@@ -1036,31 +1040,53 @@ sub after_item_action {
             );
 
             # Do it after inserting the item de-contribution
-            my $exclude_empty_biblios =
-                ( !exists $configuration->{$central_server}->{contribution} )
-                ? 1
-                : $configuration->{$central_server}->{contribution}->{exclude_empty_biblios};
-
-            if ($exclude_empty_biblios) {
-
-                my $biblio = Koha::Biblios->find( $item->biblionumber );
-
-                if (    $biblio
-                    and $contribution->filter_items_by_contributable( { items => $biblio->items } )->count == 0 )
-                {
-                    $self->schedule_task(
-                        {
-                            action         => 'delete',
-                            central_server => $central_server,
-                            object_id      => $biblio->id,
-                            object_type    => 'biblio',
-                            status         => 'queued',
-                        }
-                    );
-                }
-            }
+            $self->_schedule_empty_biblio_decontribution(
+                { central_server => $central_server, biblio_id => $item->biblionumber } );
         }
     }
+
+    return;
+}
+
+=head3 _schedule_empty_biblio_decontribution
+
+    $self->_schedule_empty_biblio_decontribution(
+        {
+            central_server => $central_server,
+            biblio_id      => $biblio_id,
+        }
+    );
+
+Schedules the de-contribution of a contributed record that has no contributable items
+left, unless I<exclude_empty_biblios> is disabled for the central server. Used when an
+item is de-contributed.
+
+=cut
+
+sub _schedule_empty_biblio_decontribution {
+    my ( $self, $params ) = @_;
+
+    my $central_server = $params->{central_server};
+    my $contribution   = $self->contribution($central_server);
+
+    return unless $contribution->exclude_empty_biblios;
+
+    my $biblio = Koha::Biblios->find( $params->{biblio_id} );
+
+    return
+           unless $biblio
+        && $contribution->filter_items_by_contributable( { items => $biblio->items } )->count == 0
+        && $contribution->is_bib_contributed( { biblio_id => $biblio->id } );
+
+    $self->schedule_task(
+        {
+            action         => 'delete',
+            central_server => $central_server,
+            object_id      => $biblio->id,
+            object_type    => 'biblio',
+            status         => 'queued',
+        }
+    );
 
     return;
 }

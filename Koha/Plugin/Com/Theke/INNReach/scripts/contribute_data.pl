@@ -156,12 +156,6 @@ my $contribution = $plugin->contribution($central_server);
 
 if ( $items && !$decontribute ) {
 
-    my $configuration = $plugin->configuration->{$central_server};
-    my $exclude_empty_biblios =
-          $configuration->{contribution}
-        ? $configuration->{contribution}->{exclude_empty_biblios}
-        : 0;
-
     my $query = ($where) ? \[$where] : {};
     my $items_rs =
         Koha::Items->search( $query, { -order_by => ['biblionumber'] } );
@@ -211,11 +205,7 @@ if ( $items && $decontribute ) {
     }
 
     # normal flow
-    my $configuration = $plugin->configuration->{$central_server};
-    my $exclude_empty_biblios =
-          $configuration->{contribution}
-        ? $configuration->{contribution}->{exclude_empty_biblios}
-        : 0;
+    my $exclude_empty_biblios = $contribution->exclude_empty_biblios;
 
     my $query    = \[$where];
     my $items_rs = Koha::Items->search($query);

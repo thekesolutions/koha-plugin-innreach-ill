@@ -1055,9 +1055,30 @@ sub should_biblio_be_contributed {
     my $configuration = $self->{config}->{$central_server};
 
     # FIXME: Should there be rules on biblio records?
-    return ( $configuration->{contribution}->{exclude_empty_biblios} // 1 )
+    return $self->exclude_empty_biblios
         ? $self->filter_items_by_contributable( { items => $biblio->items } )->count > 0
         : 1;
+}
+
+=head3 exclude_empty_biblios
+
+    if ( $contribution->exclude_empty_biblios ) { ... }
+
+Returns 1 if records without contributable items should be kept off the central
+server, 0 otherwise. Defaults to 1 when I<contribution: exclude_empty_biblios> is not
+set. Only 1, I<true>, I<yes> and I<on> (any case, quoted or not) enable it.
+
+=cut
+
+sub exclude_empty_biblios {
+    my ($self) = @_;
+
+    my $value = $self->{config}->{ $self->{central_server} }->{contribution}->{exclude_empty_biblios};
+
+    return 1 unless defined $value;
+
+    # Only 1, true, yes and on (any case) are true: 'no', 'off' or 'False' must not enable it
+    return ( $value =~ /^\s*(?:1|true|yes|on)\s*$/i ) ? 1 : 0;
 }
 
 =head3 filter_items_by_contributable
