@@ -319,6 +319,39 @@ The `sync_bibliographic_data.pl` script first decontributes the biblios inside t
 so for recontribution (for example, when rules are changed) you should just run the script
 with the needed constraints.
 
+### Configuration changes are not applied retroactively
+
+Saving the configuration doesn't contribute or decontribute anything by itself. Items are
+only (re)evaluated when they change (through the item hooks) or when you run one of the sync
+scripts. This applies to every setting that affects contribution:
+
+* **local_to_central_itype**: items of an item type with no mapping are skipped when contributing,
+  and are not picked up automatically when the mapping is added later.
+* **library_to_location**: items whose library has no location mapping are skipped the same way.
+* **included_items** / **excluded_items**: changing the rules doesn't add or remove already
+  existing items.
+
+#### New item type mappings
+
+When you save a configuration that adds new `local_to_central_itype` mappings, the configuration
+page tells you how many items of those types match the contribution rules but haven't been
+contributed yet, and offers a **Contribute these items in the background** button. It enqueues
+a Koha background job (visible under *Administration › Manage jobs*) that adds a contribution
+task for each of those items to the plugin's task queue. The task queue daemon then sends them
+to the central server, so it needs to be running.
+
+For other configuration changes, or to do it from the command line, run `sync_bibliographic_data.pl`
+restricted to the affected records. For example, for a newly mapped `DVD` item type:
+
+```shell
+  $ PERL5LIB=/usr/share/koha/lib:. perl \
+                Koha/Plugin/Com/Theke/INNReach/scripts/sync_bibliographic_data.pl \
+                --central_server d2ir \
+                --where "biblionumber IN (SELECT biblionumber FROM items WHERE itype='DVD')"
+```
+
+Note that this decontributes and recontributes each matching record in full.
+
 ## Slip printing
 
 The plugin implements the `notices_content` hook to make ILL-related information available to notices.

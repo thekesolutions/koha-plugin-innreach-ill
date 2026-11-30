@@ -17,14 +17,18 @@
 
 use Modern::Perl;
 
-use Test::More tests => 4;
+use Test::More tests => 6;
 use Test::MockModule;
+use Test::MockObject;
 use Test::Exception;
 
+use HTTP::Response;
 use List::MoreUtils qw(any);
+use Mojo::JSON      qw(encode_json);
 
 use Koha::Database;
 use Koha::DateUtils qw(dt_from_string);
+use t::lib::Mocks;
 use t::lib::TestBuilder;
 use t::lib::Mocks::INNReach;
 
@@ -450,6 +454,273 @@ subtest 'item_to_iteminfo() tests' => sub {
         my $iteminfo = $c->item_to_iteminfo( { item => $item } );
 
         is( $iteminfo->{dueDateTime}, undef, 'dueDateTime is undef when onloan is null' );
+    };
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'filter_items_by_pending_contribution() tests' => sub {
+    plan tests => 10;
+
+    $schema->storage->txn_begin;
+
+    my $library     = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category    = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $ill_itype   = $builder->build_object( { class => 'Koha::ItemTypes' } );
+    my $book_itype  = $builder->build_object( { class => 'Koha::ItemTypes' } );
+    my $dvd_itype   = $builder->build_object( { class => 'Koha::ItemTypes' } );
+    my $other_itype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    my $plugin = t::lib::Mocks::INNReach->new(
+        {
+            library  => $library,
+            category => $category,
+            itemtype => $ill_itype,
+            config   => {
+                $central_server => {
+                    local_to_central_itype => {
+                        $book_itype->itemtype => 201,
+                        $dvd_itype->itemtype  => 202,
+                    },
+                    contribution => {
+                        enabled        => 1,
+                        included_items => undef,
+                        excluded_items => { ccode => ['x'] },
+                    },
+                    default_item_type => $ill_itype->itemtype,
+                }
+            }
+        }
+    );
+
+    my $build_item = sub {
+        my ( $itype, $ccode ) = @_;
+        return $builder->build_sample_item( { itype => $itype->itemtype, ccode => $ccode // 'a' } );
+    };
+
+    my $book             = $build_item->($book_itype);
+    my $book_contributed = $build_item->($book_itype);
+    my $book_excluded    = $build_item->( $book_itype, 'x' );
+    my $dvd              = $build_item->($dvd_itype);
+    my $ill_item         = $build_item->($ill_itype);
+    my $unmapped         = $build_item->($other_itype);
+
+    my $c = $plugin->contribution($central_server);
+    $c->mark_item_as_contributed( { item_id => $book_contributed->id } );
+
+    my $all_items = Koha::Items->search(
+        { itemnumber => [ map { $_->id } $book, $book_contributed, $book_excluded, $dvd, $ill_item, $unmapped ] } );
+
+    my @ids = sort { $a <=> $b }
+        $c->filter_items_by_pending_contribution( { items => $all_items } )->get_column('itemnumber');
+    is_deeply(
+        \@ids, [ sort { $a <=> $b } $book->id, $dvd->id ],
+        'Only mapped, contributable, not yet contributed items are returned'
+    );
+
+    @ids = $c->filter_items_by_pending_contribution( { items => $all_items, itypes => [ $dvd_itype->itemtype ] } )
+        ->get_column('itemnumber');
+    is_deeply( \@ids, [ $dvd->id ], 'itypes limits the result' );
+
+    is(
+        $c->filter_items_by_pending_contribution( { items => $all_items, itypes => [ $other_itype->itemtype ] } )
+            ->count,
+        0, 'Unmapped item types requested explicitly are ignored'
+    );
+
+    is(
+        $c->filter_items_by_pending_contribution( { items => $all_items, itypes => [ $ill_itype->itemtype ] } )->count,
+        0, 'default_item_type items are never returned'
+    );
+
+    # Contribution status for another central server doesn't count
+    my $contributed_items = $plugin->get_qualified_table_name('contributed_items');
+    C4::Context->dbh->do(
+        "INSERT INTO $contributed_items (item_id, central_server) VALUES (?, ?)", undef, $dvd->id,
+        'other_server'
+    );
+    is(
+        $c->filter_items_by_pending_contribution( { items => $all_items, itypes => [ $dvd_itype->itemtype ] } )->count,
+        1, 'Items contributed to a different central server are still pending'
+    );
+
+    # The effective item type decides, as contribution maps it
+    my $set_types = sub {
+        my ( $item, $item_itype, $record_itype ) = @_;
+        $schema->resultset('Item')->find( $item->id )->update( { itype => $item_itype } );
+        $schema->resultset('Biblioitem')->find( $item->biblioitemnumber )->update( { itemtype => $record_itype } );
+    };
+    my $record_level   = $build_item->($other_itype);
+    my $item_overrides = $build_item->($other_itype);
+    $set_types->( $record_level,   undef,                  $dvd_itype->itemtype );
+    $set_types->( $item_overrides, $other_itype->itemtype, $dvd_itype->itemtype );
+    my $pending = sub {
+        my %ids =
+            map { $_ => 1 }
+            $c->filter_items_by_pending_contribution(
+            { items => Koha::Items->search( { itemnumber => [ $record_level->id, $item_overrides->id ] } ) } )
+            ->get_column('itemnumber');
+        return [ map { $ids{ $_->id } ? 1 : 0 } $record_level, $item_overrides ];
+    };
+
+    t::lib::Mocks::mock_preference( 'item-level_itypes', 1 );
+    is_deeply( $pending->(), [ 1, 0 ], 'item-level_itypes: the record type is used when the item has none' );
+    t::lib::Mocks::mock_preference( 'item-level_itypes', 0 );
+    is_deeply( $pending->(), [ 1, 1 ], 'Record-level item types: the record type decides' );
+    t::lib::Mocks::mock_preference( 'item-level_itypes', 1 );
+
+    is(
+        $c->filter_items_by_pending_contribution( { items => $all_items, itypes => [ $dvd_itype->itemtype ] } )->count,
+        1, 'Unchanged for items with their own item type'
+    );
+
+    my $disabled_plugin = t::lib::Mocks::INNReach->new(
+        {
+            library  => $library,
+            category => $category,
+            itemtype => $ill_itype,
+            config   => {
+                $central_server => {
+                    local_to_central_itype => { $book_itype->itemtype => 201 },
+                    contribution           => { enabled               => 0 },
+                }
+            }
+        }
+    );
+    is(
+        $disabled_plugin->contribution($central_server)
+            ->filter_items_by_pending_contribution( { items => $all_items } )
+            ->count,
+        0, 'Nothing is pending when contribution is disabled'
+    );
+
+    throws_ok { $c->filter_items_by_pending_contribution( {} ) }
+    'INNReach::Ill::MissingParameter', 'items param is mandatory';
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'contribute_batch_items() tests' => sub {
+    plan tests => 3;
+
+    $schema->storage->txn_begin;
+
+    my $library        = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category       = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $ill_itype      = $builder->build_object( { class => 'Koha::ItemTypes' } );
+    my $mapped_itype   = $builder->build_object( { class => 'Koha::ItemTypes' } );
+    my $unmapped_itype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    my $plugin = t::lib::Mocks::INNReach->new(
+        {
+            library  => $library,
+            category => $category,
+            itemtype => $ill_itype,
+            config   => {
+                $central_server => {
+                    local_to_central_itype => { $mapped_itype->itemtype => 201 },
+                }
+            }
+        }
+    );
+
+    my @sent;
+
+    my $ua = Test::MockObject->new;
+    $ua->mock(
+        'post_request',
+        sub {
+            my ( $self, $args ) = @_;
+            push @sent, $args->{data}->{itemInfo};
+            my $response = HTTP::Response->new(200);
+            $response->content( encode_json( { status => 'ok' } ) );
+            return $response;
+        }
+    );
+
+    my $plugin_module = Test::MockModule->new('Koha::Plugin::Com::Theke::INNReach');
+    $plugin_module->mock( 'get_ua',        sub { return $ua } );
+    $plugin_module->mock( 'innreach_warn', sub { } );
+
+    my $contribution_module = Test::MockModule->new('Koha::Plugin::Com::Theke::INNReach::Contribution');
+    $contribution_module->mock( 'is_bib_contributed', sub { return 1 } );
+
+    my $c = $plugin->contribution($central_server);
+
+    my $build_item = sub {
+        my ( $biblio, $itype ) = @_;
+        return $builder->build_sample_item(
+            {
+                biblionumber  => $biblio->id,
+                itype         => $itype->itemtype,
+                homebranch    => $library->branchcode,
+                holdingbranch => $library->branchcode,
+            }
+        );
+    };
+
+    subtest 'Unmapped items are skipped, the rest are contributed' => sub {
+        plan tests => 5;
+
+        @sent = ();
+
+        my $biblio   = $builder->build_sample_biblio;
+        my $mapped   = $build_item->( $biblio, $mapped_itype );
+        my $unmapped = $build_item->( $biblio, $unmapped_itype );
+
+        my $result = $c->contribute_batch_items(
+            {
+                biblio_id => $biblio->id,
+                items     => Koha::Items->search( { itemnumber => [ $mapped->id, $unmapped->id ] } ),
+            }
+        );
+
+        ok( !$result, 'No error returned' );
+        is( scalar @sent,            1,           'One request sent' );
+        is( scalar @{ $sent[0] },    1,           'Only one item sent' );
+        is( $sent[0]->[0]->{itemId}, $mapped->id, 'The mapped item was sent' );
+        is_deeply(
+            [ $c->filter_items_by_contributed( { items => $biblio->items } )->get_column('itemnumber') ],
+            [ $mapped->id ], 'Only the sent item is marked as contributed'
+        );
+    };
+
+    subtest 'All items unmapped throws' => sub {
+        plan tests => 2;
+
+        @sent = ();
+
+        my $biblio   = $builder->build_sample_biblio;
+        my $unmapped = $build_item->( $biblio, $unmapped_itype );
+
+        throws_ok {
+            $c->contribute_batch_items(
+                {
+                    biblio_id => $biblio->id,
+                    items     => Koha::Items->search( { itemnumber => $unmapped->id } ),
+                }
+            );
+        }
+        'INNReach::Ill::MissingMapping', 'MissingMapping is thrown when no item can be sent';
+
+        is( scalar @sent, 0, 'No request sent' );
+    };
+
+    subtest 'Missing branch mapping message' => sub {
+        plan tests => 1;
+
+        my $other_library = $builder->build_object( { class => 'Koha::Libraries' } );
+        my $item          = $builder->build_sample_item(
+            {
+                itype         => $mapped_itype->itemtype,
+                homebranch    => $other_library->branchcode,
+                holdingbranch => $other_library->branchcode,
+            }
+        );
+
+        throws_ok { $c->item_to_iteminfo( { item => $item } ) }
+        qr/missing mapping for branch \(\Q@{[ $other_library->branchcode ]}\E\)\. NOTE: using home library/,
+            'Message names the branch and the library used';
     };
 
     $schema->storage->txn_rollback;

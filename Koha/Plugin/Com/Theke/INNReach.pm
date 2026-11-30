@@ -85,6 +85,7 @@ sub new {
     # but ensure they're available when needed
     require INNReach::BackgroundJobs::BorrowingSite::ItemInTransit;
     require INNReach::BackgroundJobs::BorrowingSite::ItemReceived;
+    require INNReach::BackgroundJobs::ContributeItemTypes;
     require INNReach::BackgroundJobs::OwningSite::CancelRequest;
     require INNReach::BackgroundJobs::OwningSite::FinalCheckin;
     require INNReach::BackgroundJobs::OwningSite::ItemShipped;
@@ -104,23 +105,162 @@ sub configure {
 
     my $template = $self->get_template( { file => 'configure.tt' } );
 
-    if ( scalar $cgi->param('op') eq 'cud-save' ) {
+    my $op = $cgi->param('op') // q{};
+
+    my $pending_contributions;
+    my $contribute_job_id;
+    my @contribute_errors;
+
+    if ( $op eq 'cud-save' ) {
+
+        # An unparseable previous configuration just means nothing to compare against
+        my $old_configuration = eval { $self->configuration } // {};
 
         $self->store_data(
             {
                 configuration => scalar $cgi->param('configuration'),
             }
         );
+
+        $pending_contributions = $self->pending_contributions_for_new_itypes( { old => $old_configuration } );
+    } elsif ( $op eq 'cud-contribute_itypes' ) {
+
+        my $central_server = $cgi->param('central_server');
+        my @itypes         = $cgi->multi_param('itype');
+
+        my $configuration = $self->configuration;
+
+        if ( $central_server && any { $_ eq $central_server } $self->central_servers ) {
+
+            # Only act on item types that are actually mapped
+            @itypes = grep { $configuration->{$central_server}->{local_to_central_itype}->{$_} } @itypes;
+
+            if (@itypes) {
+                $contribute_job_id = INNReach::BackgroundJobs::ContributeItemTypes->new->enqueue(
+                    {
+                        central_server => $central_server,
+                        itypes         => \@itypes,
+                    }
+                );
+            } else {
+                push @contribute_errors, { code => 'contribute_no_mapped_itypes', central_server => $central_server };
+            }
+        } else {
+            push @contribute_errors, { code => 'contribute_invalid_central_server', value => $central_server };
+        }
     }
 
     my $errors = $self->check_configuration;
+    push @{$errors}, @contribute_errors;
 
     $template->param(
-        errors        => $errors,
-        configuration => $self->retrieve_data('configuration'),
+        errors                => $errors,
+        configuration         => $self->retrieve_data('configuration'),
+        pending_contributions => $pending_contributions,
+        contribute_job_id     => $contribute_job_id,
     );
 
     $self->output_html( $template->output() );
+}
+
+=head3 new_item_type_mappings
+
+    my $new_itypes = $plugin->new_item_type_mappings(
+        {
+            old => $old_configuration,
+            new => $new_configuration,
+        }
+    );
+
+Compares two (de-serialized) configurations and returns a hashref of central server
+codes to the sorted list of local item types whose I<local_to_central_itype> mapping
+appears in I<new> but not in I<old>. Central servers without new mappings are left out.
+
+=cut
+
+sub new_item_type_mappings {
+    my ( $self, $params ) = @_;
+
+    my $old = $params->{old} // {};
+    my $new = $params->{new} // {};
+
+    my $result = {};
+
+    foreach my $central_server ( grep { $_ ne 'default_item_types' } keys %{$new} ) {
+        next unless ref( $new->{$central_server} ) eq 'HASH';
+
+        my $new_map = $new->{$central_server}->{local_to_central_itype} // {};
+        my $old_map =
+            ref( $old->{$central_server} ) eq 'HASH'
+            ? $old->{$central_server}->{local_to_central_itype} // {}
+            : {};
+
+        my @added = sort grep { $new_map->{$_} && !$old_map->{$_} } keys %{$new_map};
+
+        $result->{$central_server} = \@added
+            if @added;
+    }
+
+    return $result;
+}
+
+=head3 pending_contributions_for_new_itypes
+
+    my $pending = $plugin->pending_contributions_for_new_itypes( { old => $old_configuration } );
+
+Compares I<old> against the currently stored configuration, and for every central
+server with newly mapped item types, counts the items of those types that are pending
+contribution. Returns an arrayref of hashrefs, one per central server with pending items:
+
+    [ { central_server => 'd2ir', itypes => [ 'BK', 'DVD' ], count => 42 } ]
+
+Returns an empty arrayref if the stored configuration can't be read.
+
+=cut
+
+sub pending_contributions_for_new_itypes {
+    my ( $self, $params ) = @_;
+
+    my $new_configuration = eval { $self->configuration };
+    return [] unless $new_configuration;
+
+    my $new_itypes = $self->new_item_type_mappings(
+        {
+            old => $params->{old},
+            new => $new_configuration,
+        }
+    );
+
+    my @pending;
+
+    foreach my $central_server ( sort keys %{$new_itypes} ) {
+
+        # ILL-generated items are never contributed, so don't offer them
+        my $default_item_type = $new_configuration->{$central_server}->{default_item_type} // q{};
+        my @itypes            = grep { $_ ne $default_item_type } @{ $new_itypes->{$central_server} };
+        next unless @itypes;
+
+        # Built fresh, as the cached contribution object may hold the previous configuration
+        my $contribution = Koha::Plugin::Com::Theke::INNReach::Contribution->new(
+            { central_server => $central_server, plugin => $self } );
+
+        my $count = $contribution->filter_items_by_pending_contribution(
+            {
+                items  => Koha::Items->new,
+                itypes => \@itypes,
+            }
+        )->count;
+
+        push @pending,
+            {
+            central_server => $central_server,
+            itypes         => \@itypes,
+            count          => $count,
+            }
+            if $count;
+    }
+
+    return \@pending;
 }
 
 =head3 configuration
@@ -134,11 +274,11 @@ sub configuration {
 
     my $configuration;
     my $config_data = $self->retrieve_data('configuration');
-    
+
     # Return empty hashref if no configuration is set
     return {} unless defined $config_data && length($config_data);
-    
-    eval { $configuration = YAML::XS::Load( Encode::encode_utf8( $config_data ) ); };
+
+    eval { $configuration = YAML::XS::Load( Encode::encode_utf8($config_data) ); };
     die($@) if $@;
 
     # Return empty hashref if configuration is not a hash
@@ -708,6 +848,7 @@ sub after_item_action {
                 if $item_type eq $configuration->{$central_server}->{default_item_type};
 
             if ( $contribution->should_item_be_contributed( { item => $item } ) ) {
+
                 # Skip if item type is not mapped
                 if ( !exists $configuration->{$central_server}->{local_to_central_itype}->{$item_type} ) {
                     $self->innreach_warn("No 'local_to_central_itype' mapping for $item_type ($central_server)");
@@ -724,6 +865,7 @@ sub after_item_action {
                     }
                 );
             } elsif ( $contribution->is_item_contributed( { item_id => $item_id } ) ) {
+
                 # Item was contributed but now shouldn't be (e.g., checked out) - schedule de-contribution
                 $self->schedule_task(
                     {
@@ -736,6 +878,7 @@ sub after_item_action {
                 );
             }
         } else {
+
             # Handle delete action
             $self->schedule_task(
                 {
@@ -1067,6 +1210,7 @@ sub background_tasks {
     return {
         b_item_in_transit => 'INNReach::BackgroundJobs::BorrowingSite::ItemInTransit',
         b_item_received   => 'INNReach::BackgroundJobs::BorrowingSite::ItemReceived',
+        contribute_itypes => 'INNReach::BackgroundJobs::ContributeItemTypes',
         o_cancel_request  => 'INNReach::BackgroundJobs::OwningSite::CancelRequest',
         o_final_checkin   => 'INNReach::BackgroundJobs::OwningSite::FinalCheckin',
         o_item_shipped    => 'INNReach::BackgroundJobs::OwningSite::ItemShipped',

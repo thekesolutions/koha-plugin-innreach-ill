@@ -207,11 +207,26 @@ sub contribute_batch_items {
         && $configuration->{contribution}->{use_holding_library};
 
     my @itemInfo;
+    my @contributable_items;
+    my @mapping_errors;
 
     foreach my $item (@items) {
-        my $itemInfo = $self->item_to_iteminfo( { item => $item, use_holding_library => $use_holding_library } );
-        push @itemInfo, $itemInfo;
+        try {
+            push @itemInfo,
+                $self->item_to_iteminfo( { item => $item, use_holding_library => $use_holding_library } );
+            push @contributable_items, $item;
+        } catch {
+            die $_ unless ref($_) eq 'INNReach::Ill::MissingMapping';
+
+            # Skip just this item, so one unmapped item doesn't block the rest of the bib
+            $self->{plugin}->innreach_warn( "Skipping item " . $item->id . ": " . $_->message );
+            push @mapping_errors, $_;
+        };
     }
+
+    # Nothing left to send: keep reporting the failure as before
+    $mapping_errors[0]->rethrow
+        if @mapping_errors && !@itemInfo;
 
     my $response = $self->{plugin}->get_ua($central_server)->post_request(
         {
@@ -236,7 +251,7 @@ sub contribute_batch_items {
                 . join( ' | ', map { $_->{messages} } @{ $THE_error->{errors} } ) . " "
                 . p(@itemInfo);
         } else {
-            foreach my $item (@items) {
+            foreach my $item (@contributable_items) {
                 $self->mark_item_as_contributed( { item_id => $item->id } );
             }
         }
@@ -1133,6 +1148,73 @@ sub filter_items_by_contributed {
     return $items->search( { itemnumber => \@item_ids } );
 }
 
+=head3 filter_items_by_pending_contribution
+
+    my $items = $contribution->filter_items_by_pending_contribution(
+        {
+            items  => Koha::Items->new,
+            itypes => [ 'BK', 'DVD' ],    # optional
+        }
+    );
+
+Given a I<Koha::Items> resultset, it returns a new resultset of the items that the
+contribution rules say should be contributed, have a mapped item type, and have not
+been contributed to the central server yet. The optional I<itypes> param limits the
+result to those item types.
+
+Items of the configured I<default_item_type> (ILL-generated items) are never included.
+
+=cut
+
+sub filter_items_by_pending_contribution {
+    my ( $self, $params ) = @_;
+
+    my $items = $params->{items};
+
+    INNReach::Ill::MissingParameter->throw( param => 'items' )
+        unless $items;
+
+    my $central_server = $self->{central_server};
+    my $configuration  = $self->{config}->{$central_server};
+
+    my @mapped_itypes = grep { $configuration->{local_to_central_itype}->{$_} }
+        keys %{ $configuration->{local_to_central_itype} // {} };
+
+    if ( $params->{itypes} ) {
+        my %wanted = map { $_ => 1 } @{ $params->{itypes} };
+        @mapped_itypes = grep { $wanted{$_} } @mapped_itypes;
+    }
+
+    if ( defined $configuration->{default_item_type} ) {
+        @mapped_itypes = grep { $_ ne $configuration->{default_item_type} } @mapped_itypes;
+    }
+
+    return $items->empty
+        unless @mapped_itypes;
+
+    my $contributed_items = $self->{plugin}->get_qualified_table_name('contributed_items');
+
+    # Match on the effective item type, which contribution maps: the item's own type with
+    # item-level_itypes (falling back to the record's when the item has none), else the record's
+    my $itype_condition = C4::Context->preference('item-level_itypes')
+        ? [
+        'me.itype' => \@mapped_itypes,
+        -and       => [ -or => [ 'me.itype' => undef, 'me.itype' => q{} ], 'biblioitem.itemtype' => \@mapped_itypes ],
+        ]
+        : [ 'biblioitem.itemtype' => \@mapped_itypes ];
+
+    $items = $items->search(
+        {
+            -or             => $itype_condition,
+            'me.itemnumber' =>
+                { -not_in => \[ "SELECT item_id FROM $contributed_items WHERE central_server = ?", $central_server ] },
+        },
+        { join => 'biblioitem' }
+    );
+
+    return $self->filter_items_by_contributable( { items => $items } );
+}
+
 =head3 filter_items_by_to_be_decontributed
 
     my $items = $contribution->filter_items_by_to_be_decontributed(
@@ -1510,19 +1592,16 @@ sub item_to_iteminfo {
     # Skip the item if has unmapped values (that are relevant)
     unless ( $centralItemType && $locationKey ) {
         unless ($centralItemType) {
-            INNReach::Ill::MissingMapping->throw(
-                $self->{central_server} . ": missing mapping for item type (" . $item->effective_itemtype
-                    // 'null' . ")" );
+            INNReach::Ill::MissingMapping->throw( $self->{central_server}
+                    . ": missing mapping for item type ("
+                    . ( $item->effective_itemtype // 'null' )
+                    . ")" );
         }
         unless ($locationKey) {
-            INNReach::Ill::MissingMapping->throw(
-                $self->{central_server}
+            INNReach::Ill::MissingMapping->throw( $self->{central_server}
                     . ": missing mapping for branch ("
-                    . $branch_to_use . "). "
-                    . ($use_holding_library)
-                ? 'NOTE: using holding library'
-                : 'NOTE: using home library'
-            );
+                    . ( $branch_to_use // 'null' ) . "). "
+                    . ( $use_holding_library ? 'NOTE: using holding library' : 'NOTE: using home library' ) );
         }
     }
 

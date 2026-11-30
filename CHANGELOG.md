@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- [#28] Configuration page now reports items pending contribution after new `local_to_central_itype` mappings are saved, with a button to queue their contribution in a background job
+
+### Fixed
+- [#28] An item with a missing item type or library mapping no longer blocks contribution of the other items on the same record
+
 ## [5.7.0] - 2026-08-28
 
 ### Added

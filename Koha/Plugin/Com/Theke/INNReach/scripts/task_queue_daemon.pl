@@ -44,11 +44,13 @@ if ( not $result or $help ) {
 }
 
 my $dbh;
-our $plugin = Koha::Plugin::Com::Theke::INNReach->new;
+our $plugin;
+my $configuration_seen;
 
 while (1) {
     try {
 
+        refresh_plugin();
         run_queued_tasks();
 
     } catch {
@@ -58,6 +60,27 @@ while (1) {
     };
 
     sleep $daemon_sleep;
+}
+
+=head3 refresh_plugin
+
+Loads the plugin again when its stored configuration has changed. The plugin
+keeps the configuration it was created with (e.g. in its contribution objects),
+so without this, tasks queued after a configuration change (such as contributing
+the items of a newly mapped item type) would fail until the daemon is restarted.
+
+=cut
+
+sub refresh_plugin {
+    my $configuration = Koha::Plugin::Com::Theke::INNReach->new->retrieve_data('configuration') // q{};
+
+    return if $plugin && defined $configuration_seen && $configuration eq $configuration_seen;
+
+    warn "Configuration changed, reloading it\n" if $plugin && $verbose_logging;
+    $plugin             = Koha::Plugin::Com::Theke::INNReach->new;
+    $configuration_seen = $configuration;
+
+    return;
 }
 
 =head3 run_queued_tasks
