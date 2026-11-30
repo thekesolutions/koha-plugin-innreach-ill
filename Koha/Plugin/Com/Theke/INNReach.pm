@@ -865,34 +865,100 @@ sub _table_exists {
 
 Hook that adds data for using in notices.
 
+For I<HOLD*> letters it looks for the ILL request linked to the hold, and for
+I<TRANSFERSLIP> for the active ILL request of the item being transferred. When
+found, it returns the request (I<ill_request>), its attributes (e.g. I<trackingId>,
+I<itemAgencyCode>) and, when the owning library is a known agency, its patron
+(I<item_agency>).
+
 =cut
 
 sub notices_content {
     my ( $self, $params ) = @_;
-    my $result = {};
 
-    if ( $params->{letter_code} =~ /^HOLD/ ) {
+    my $letter_code = $params->{letter_code} // q{};
+    my $tables      = $params->{tables}      // {};
 
-        my $ill_request = $self->get_ill_request_from_attribute(
+    my $ill_request;
+
+    if ( $letter_code =~ /^HOLD/ ) {
+        my $reserves = $tables->{reserves};
+        my $hold_id  = ref $reserves ? $reserves->{reserve_id} : $reserves;
+
+        $ill_request = $self->get_ill_request_from_attribute(
             {
                 type  => 'hold_id',
-                value => $params->{tables}->{reserves}->{reserve_id},
+                value => $hold_id,
+            }
+        ) if $hold_id;
+    } elsif ( $letter_code eq 'TRANSFERSLIP' ) {
+        my $items   = $tables->{items};
+        my $item_id = ref $items ? $items->{itemnumber}        : $items;
+        my $item    = $item_id   ? Koha::Items->find($item_id) : undef;
+
+        $ill_request = $self->get_active_ill_request_for_item($item)
+            if $item;
+    }
+
+    return {}
+        unless $ill_request;
+
+    my $result = { ill_request => $ill_request };
+
+    my $attributes = $ill_request->extended_attributes;
+    while ( my $attr = $attributes->next ) {
+        $result->{ $attr->type } = $attr->value;
+    }
+
+    if ( $result->{itemAgencyCode} && $result->{centralCode} ) {
+        my $patron_id = $self->get_patron_id_from_agency(
+            {
+                central_server => $result->{centralCode},
+                agency_id      => $result->{itemAgencyCode},
             }
         );
-
-        if ($ill_request) {
-            $result->{ill_request} = $ill_request;
-            my $extended_attributes = $ill_request->extended_attributes->search(
-                { type => [qw{pickupLocation patronName centralPatronType itemId}] } );
-
-            while ( my $attr = $extended_attributes->next ) {
-                $result->{ $attr->type } = $attr->value
-                    if $attr;
-            }
-        }
+        $result->{item_agency} = Koha::Patrons->find($patron_id)
+            if $patron_id;
     }
 
     return $result;
+}
+
+=head3 get_active_ill_request_for_item
+
+    my $req = $plugin->get_active_ill_request_for_item($item);
+
+Returns the most recently updated INN-Reach ILL request for the item that isn't
+finished (completed, cancelled or checked in), or undef. On the borrowing site
+the item is the virtual one, linked by barcode; on the owning site it is the
+requested item.
+
+=cut
+
+sub get_active_ill_request_for_item {
+    my ( $self, $item ) = @_;
+
+    my $finished = [ 'COMP', map { ( "O_$_", "B_$_" ) } qw(ITEM_CANCELLED ITEM_CANCELLED_BY_US ITEM_CHECKED_IN) ];
+
+    my @requests;
+
+    push @requests,
+        $self->get_ill_requests_from_attribute( { type => 'itemBarcode', value => $item->barcode } )
+        ->search( { 'me.status' => { -like => 'B\_%' } } )
+        ->as_list
+        if defined $item->barcode && $item->barcode ne q{};
+
+    push @requests,
+        $self->get_ill_requests_from_attribute( { type => 'itemId', value => $item->id } )
+        ->search( { 'me.status' => { -like => 'O\_%' } } )
+        ->as_list;
+
+    my %finished = map  { $_ => 1 } @{$finished};
+    my @active   = grep { !$_->completed && !$finished{ $_->status } } @requests;
+
+    my ($request) = sort { $b->updated cmp $a->updated || $b->id <=> $a->id } @active;
+
+    return $request;
 }
 
 =head3 after_biblio_action
@@ -1613,11 +1679,12 @@ sub get_patron_id_from_agency {
         qq{
         SELECT patron_id
         FROM   $agency_to_patron
-        WHERE  agency_id='$agency_id' AND central_server='$central_server'
+        WHERE  agency_id=? AND central_server=?
     }
     );
 
-    $sth->execute();
+    # Bound, as the agency code can come from central (e.g. itemAgencyCode)
+    $sth->execute( $agency_id, $central_server );
     my $result = $sth->fetchrow_hashref;
 
     unless ($result) {

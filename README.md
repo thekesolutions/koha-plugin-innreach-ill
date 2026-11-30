@@ -388,15 +388,17 @@ Without `--where` it syncs every item contributed to the central server.
 
 The plugin implements the `notices_content` hook to make ILL-related information available to notices.
 
-### HOLD_SLIP
+### HOLD_SLIP and other HOLD letters
 
-On this letter, the plugin makes this attributes available.
+When the hold is linked to an INN-Reach ILL request, the plugin makes the request and its
+attributes available:
 
 * `[% plugin_content.innreach.ill_request | html %]`
 * `[% plugin_content.innreach.itemId | html %]`
 * `[% plugin_content.innreach.pickupLocation | html %]`
 * `[% plugin_content.innreach.patronName | html %]`
 * `[% plugin_content.innreach.centralPatronType | html %]`
+* any other attribute of the request, e.g. `[% plugin_content.innreach.trackingId | html %]`
 
 The `ill_request` attribute will only be available if the plugin finds the hold is linked to
 a valid INN-Reach ILL request. It should be used to detect the ILL context for displaying
@@ -413,6 +415,27 @@ For example:
     <li>Patron name: [% plugin_content.innreach.patronName | html %]</li>
     <li>Central patron type: [% plugin_content.innreach.centralPatronType | html %]</li>
 <ul>
+[% END %]
+```
+
+### TRANSFERSLIP
+
+When the item being transferred belongs to an active INN-Reach ILL request (on the borrowing
+site, the virtual item a patron returns; on the owning site, the item coming back), the same
+data is available, so the slip can say where the item goes back to:
+
+* `[% plugin_content.innreach.ill_request | html %]` and the request attributes, e.g.
+  `[% plugin_content.innreach.trackingId | html %]` or `[% plugin_content.innreach.itemAgencyCode | html %]`
+* `[% plugin_content.innreach.item_agency %]`: the patron representing the owning library's agency,
+  when it exists (see `sync_agencies.pl`). Its `surname` is the agency's name.
+
+For example:
+
+```
+[% IF plugin_content.innreach.ill_request %]
+<p>INN-Reach item: return to
+   [% plugin_content.innreach.item_agency.surname || plugin_content.innreach.itemAgencyCode | html %]
+   (tracking ID [% plugin_content.innreach.trackingId | html %])</p>
 [% END %]
 ```
 

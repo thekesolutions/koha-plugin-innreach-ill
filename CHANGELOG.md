@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#26] Form editor for the plugin configuration, based on the Rapido ILL one, with the YAML editor still available. Contribution rules can match all conditions or any of them (`"-or":`). Saving from the form keeps the indentation width the configuration was written with. Saving from either editor refuses `library_to_location` location codes longer than 5 characters, and the configuration page reports any already stored
 - [#28] Configuration page now reports items pending contribution after new `local_to_central_itype` mappings are saved, with a button to queue their contribution in a background job
 - [#27] `sync_item_statuses.pl` now honours `--where`, to only sync contributed items matching conditions on `items` columns
+- [#11] TRANSFERSLIP letters get the item's active INN-Reach ILL request, its attributes and the owning library's agency (`plugin_content.innreach`), to print return information. HOLD letters now get all the request attributes
 - [#4] New `borrowing.automatic_return_uncirculated` setting: cancelling the waiting hold on a received ILL item returns it uncirculated (background job)
 
 ### Fixed
