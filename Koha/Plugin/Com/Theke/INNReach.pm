@@ -1241,6 +1241,37 @@ sub after_circ_action {
                     ill_request_id => $req->id,
                 }
             ) if $configuration->{$central_server}->{borrowing}->{automatic_item_in_transit};
+        } elsif ( $req->status eq 'O_ITEM_SHIPPED' ) {
+
+            # The item has been shipped to the borrowing library, so it can't be here:
+            # this is a mistaken checkin (e.g. scanned again at the returns desk). Check it
+            # out again, so the item doesn't show as available while it is away.
+            my $new_checkout = $self->add_issue(
+                {
+                    patron   => $req->patron,
+                    barcode  => $checkout->item->barcode,
+                    date_due => $checkout->date_due,
+                }
+            );
+            $self->add_or_update_attributes(
+                {
+                    request    => $req,
+                    attributes => { checkout_id => $new_checkout->id }
+                }
+            );
+            $self->innreach_warn(
+                sprintf(
+                    "Item %s was checked in while shipped for ILL request %s (O_ITEM_SHIPPED), checked out again to patron %s",
+                    $checkout->itemnumber, $req->id, $req->borrowernumber
+                )
+            );
+
+            # Checking it out again closed any transfer the checkin started (e.g. back home).
+            # From Koha 26.11 the checkin page offers to confirm the checkin's transfer, which
+            # fails now that the item is checked out: tell it there is none
+            my $checkin = $params->{payload}->{checkin};
+            $checkin->transfer_id(undef)->store
+                if $checkin && $checkin->transfer_id;
         }
     } elsif ( $action eq 'checkout' ) {
         if ( any { $req->status eq $_ } qw{B_ITEM_RECEIVED} ) {
@@ -1934,6 +1965,8 @@ Parameters:
 
 =item B<barcode>: a I<string> containing an item barcode.
 
+=item B<date_due>: (optional) the due date, calculated from the circulation rules if not passed.
+
 =back
 
 =cut
@@ -1948,8 +1981,8 @@ sub add_issue {
     }
 
     return ( C4::Context->preference('Version') ge '23.110000' )
-        ? AddIssue( $params->{patron},            $params->{barcode} )
-        : AddIssue( $params->{patron}->unblessed, $params->{barcode} );
+        ? AddIssue( $params->{patron},            $params->{barcode}, $params->{date_due} )
+        : AddIssue( $params->{patron}->unblessed, $params->{barcode}, $params->{date_due} );
 }
 
 =head3 add_return

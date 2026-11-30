@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [#26] Virtual ILL items are created not for loan (`-1`) whenever `default_notforloan` is unset or not a whole number. The sample configuration in the README had `default_notforloan: -1 | null`, which Koha stored as `0`, so those items were available for loan; the configuration page now reports such a value. Unset, it was also `0` for the virtual items created when the owning library ships the item
 - [#28] An item with a missing item type or library mapping no longer blocks contribution of the other items on the same record
 - [#4] The *Return uncirculated* action no longer marks the request as returned when the central server rejects it
+- [#15] New *Print hold slip* action on lent ILL requests (from shipped on), to reprint the `HOLD_SLIP` once the hold has been filled. The ILL request slip endpoint passes the request's hold to letters, and uses *Email* transport letters when there's no *Print* one
+- [#15] Checking in a lent item that is still in `O_ITEM_SHIPPED` (e.g. scanned again at the returns desk) checks it out again to the ILL patron with the same due date, instead of leaving it available while it is at the borrowing library. On Koha 26.11 the checkin no longer offers to confirm its transfer (back to the home library), which failed once the item was checked out again and left the transfer dialog stuck open
 - [#10] ILL request slips (`/koha/ill_requests/{id}/print_slips/{letter_code}`) now use letters from the *ILL* module (falling back to *Circulation*), and the letter gets the ILL request as an object and the request's item
 
 ## [5.7.0] - 2026-08-28

@@ -457,6 +457,14 @@ code in the *Circulation* module is used if there's none in *ILL*). The letter c
 * `[% borrower %]`, `[% biblio %]`, `[% item %]` and `[% branch %]`: the request's patron,
   record, item and library. On the owning site the item is the requested one; on the
   borrowing site it is the virtual item, while it exists
+* `[% hold %]` (also `[% reserve %]` and `<<reserves.…>>`): the request's hold, even when it has
+  already been filled, so Koha's `HOLD_SLIP` can be reprinted for a request (e.g. after a shipped
+  item was checked in by mistake and checked out again):
+  `/api/v1/contrib/innreach/koha/ill_requests/{illrequest_id}/print_slips/HOLD_SLIP`
+  (the *Print hold slip* action on the ILL request does this)
+
+Letters with the *Print* transport are preferred; otherwise the *Email* one is used, which is how
+Koha defines its own slips (`HOLD_SLIP`, `TRANSFERSLIP`...).
 
 ## Caveats
 

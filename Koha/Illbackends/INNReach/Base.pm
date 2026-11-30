@@ -174,7 +174,7 @@ sub status_graph {
             name           => 'Item shipped to borrowing library',
             ui_method_name => 'Ship item',
             method         => 'item_shipped',
-            next_actions   => [ ],
+            next_actions   => [ 'O_PRINT_HOLD_SLIP' ],
             ui_method_icon => 'fa-send-o',
         },
         O_ITEM_RECEIVED_DESTINATION => {
@@ -183,7 +183,7 @@ sub status_graph {
             name           => 'Item received by borrowing library',
             ui_method_name => q{},
             method         => q{},
-            next_actions   => [ 'O_ITEM_RECALLED', 'O_ITEM_CHECKED_IN' ],
+            next_actions   => [ 'O_ITEM_RECALLED', 'O_ITEM_CHECKED_IN', 'O_PRINT_HOLD_SLIP' ],
             ui_method_icon => q{},
         },
         O_ITEM_RECALLED => {
@@ -192,7 +192,7 @@ sub status_graph {
             name           => 'Item recalled to borrowing library',
             ui_method_name => 'Recall item',
             method         => 'item_recalled',
-            next_actions   => [ ],
+            next_actions   => [ 'O_PRINT_HOLD_SLIP' ],
             ui_method_icon => 'fa-exclamation-circle',
         },
         O_ITEM_CLAIMED_RETURNED => {
@@ -201,7 +201,7 @@ sub status_graph {
             name           => 'Item claimed returned at borrowing library',
             ui_method_name => q{},
             method         => q{},
-            next_actions   => [ ],
+            next_actions   => [ 'O_PRINT_HOLD_SLIP' ],
             ui_method_icon => q{},
         },
         O_ITEM_IN_TRANSIT => {
@@ -210,7 +210,7 @@ sub status_graph {
             name           => 'Item in transit from borrowing library',
             ui_method_name => q{},
             method         => q{},
-            next_actions   => [ 'O_ITEM_CHECKED_IN' ],
+            next_actions   => [ 'O_ITEM_CHECKED_IN', 'O_PRINT_HOLD_SLIP' ],
             ui_method_icon => 'fa-inbox',
         },
         O_ITEM_RETURN_UNCIRCULATED => {
@@ -331,7 +331,22 @@ sub status_graph {
             method         => q{},
             next_actions   => [ 'COMP' ],
             ui_method_icon => q{},
-        }
+        },
+
+        # Never set: offers 'Print hold slip' on lent items, to reprint the
+        # HOLD_SLIP once the hold has been filled (Koha can't)
+        O_PRINT_HOLD_SLIP => {
+            prev_actions => [
+                'O_ITEM_SHIPPED',  'O_ITEM_RECEIVED_DESTINATION', 'O_ITEM_RECALLED', 'O_ITEM_CLAIMED_RETURNED',
+                'O_ITEM_IN_TRANSIT'
+            ],
+            id             => 'O_PRINT_HOLD_SLIP',
+            name           => 'Print hold slip',
+            ui_method_name => 'Print hold slip',
+            method         => 'print_hold_slip',
+            next_actions   => [],
+            ui_method_icon => 'fa-print',
+        },
     };
 }
 
@@ -877,6 +892,32 @@ sub return_uncirculated {
             stage   => 'error',
             value   => q{},
         };
+    };
+}
+
+=head3 print_hold_slip
+
+Triggered by the 'Print hold slip' action: shows the request's HOLD_SLIP, ready
+to print. It works once the hold has been filled, which Koha can't print anymore.
+
+=cut
+
+sub print_hold_slip {
+    my ( $self, $params ) = @_;
+
+    my $req     = $params->{request};
+    my $hold_id = $req->extended_attributes->find( { type => 'hold_id' } );
+
+    return {
+        error   => 0,
+        status  => q{},
+        message => q{},
+        method  => 'print_hold_slip',
+        stage   => 'show',
+        value   => {
+            has_hold => $hold_id ? 1 : 0,
+            slip_url => '/api/v1/contrib/innreach/koha/ill_requests/' . $req->id . '/print_slips/HOLD_SLIP',
+        },
     };
 }
 

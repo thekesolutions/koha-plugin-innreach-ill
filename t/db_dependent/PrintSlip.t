@@ -17,7 +17,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 1;
+use Test::More tests => 3;
 use Test::MockModule;
 use Test::Mojo;
 
@@ -25,6 +25,7 @@ use File::Spec;
 
 use C4::Templates;
 
+use Koha::Cache::Memory::Lite;
 use Koha::Database;
 
 use t::lib::Mocks;
@@ -156,6 +157,165 @@ subtest 'get_print_slip() tests' => sub {
     like( $slip->('INNREACH_TEST_OLD'), qr/old=O_ITEM_REQUESTED/, 'Old-style illrequests placeholders work' );
 
     like( $slip->('INNREACH_TEST_MISSING'), qr/No slip template found/, 'Missing letter' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'get_print_slip() reprints the hold slip of a filled hold' => sub {
+
+    plan tests => 3;
+
+    $schema->storage->txn_begin;
+
+    my $library  = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $itemtype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    my $plugin = t::lib::Mocks::INNReach->new( { library => $library, category => $category, itemtype => $itemtype } );
+    Koha::Cache::Memory::Lite->flush();
+
+    my $password = 'thePassword123';
+    my $user     = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 1 } } );
+    $user->set_password( { password => $password, skip_validation => 1 } );
+    my $userid = $user->userid;
+
+    my $agency = $builder->build_object( { class => 'Koha::Patrons', value => { lang => 'default' } } );
+    my $item   = $builder->build_sample_item;
+
+    # The hold was filled when the item was shipped
+    my $hold = $builder->build_object(
+        {
+            class => 'Koha::Old::Holds',
+            value => {
+                borrowernumber => $agency->id,
+                biblionumber   => $item->biblionumber,
+                itemnumber     => $item->id,
+                branchcode     => $library->branchcode,
+                found          => 'F',
+                waitingdate    => '2026-11-02',
+                reservenotes   => 'Placed by ILL',
+            }
+        }
+    );
+    my $req = $builder->build_object(
+        {
+            class => $ill_reqs_class,
+            value => {
+                backend           => 'INNReach',
+                status            => 'O_ITEM_SHIPPED',
+                biblio_id         => $item->biblionumber,
+                deleted_biblio_id => undef,
+                completed         => undef,
+                medium            => undef,
+                orderid           => undef,
+                borrowernumber    => $agency->id,
+                branchcode        => $library->branchcode,
+            }
+        }
+    );
+    $plugin->add_or_update_attributes(
+        {
+            request    => $req,
+            attributes => { centralCode => 'd2ir', trackingId => 'T456', itemId => $item->id, hold_id => $hold->id }
+        }
+    );
+
+    # A HOLD_SLIP for the library, like Koha's: circulation module, email transport
+    $builder->build_object(
+        {
+            class => 'Koha::Notice::Templates',
+            value => {
+                module                 => 'circulation',
+                code                   => 'HOLD_SLIP',
+                branchcode             => $library->branchcode,
+                message_transport_type => 'email',
+                lang                   => 'default',
+                is_html                => 1,
+                content                => join(
+                    ' ',
+                    'hold=[% hold.reserve_id %]',
+                    'notes=[% reserve.reservenotes %]',
+                    'old=<<reserves.reserve_id>>',
+                    'branch=[% branch.branchcode %]',
+                    'item=[% item.barcode %]',
+                    'tracking=[% plugin_content.innreach.trackingId %]'
+                ),
+            }
+        }
+    );
+
+    my $body =
+        $t->get_ok(
+        "//$userid:$password\@/api/v1/contrib/innreach/koha/ill_requests/" . $req->id . '/print_slips/HOLD_SLIP' )
+        ->status_is(200)
+        ->tx->res->body;
+
+    my $expected = join ' ',
+        'hold=' . $hold->id,
+        'notes=Placed by ILL',
+        'old=' . $hold->id,
+        'branch=' . $library->branchcode,
+        'item=' . $item->barcode,
+        'tracking=T456';
+    like( $body, qr/\Q$expected\E/, 'The filled hold, its item and the ILL data are available' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest "'Print hold slip' action tests" => sub {
+
+    plan tests => 6;
+
+    $schema->storage->txn_begin;
+
+    my $library  = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $itemtype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    my $plugin = t::lib::Mocks::INNReach->new( { library => $library, category => $category, itemtype => $itemtype } );
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
+    my $req    = $builder->build_object(
+        {
+            class => $ill_reqs_class,
+            value => {
+                backend           => 'INNReach',
+                status            => 'O_ITEM_REQUESTED',
+                biblio_id         => undef,
+                deleted_biblio_id => undef,
+                completed         => undef,
+                medium            => undef,
+                orderid           => undef,
+                borrowernumber    => $patron->id,
+                branchcode        => $patron->branchcode,
+            }
+        }
+    );
+
+    my $offered = sub {
+        my ($status) = @_;
+        $req->status($status)->store;
+        return scalar grep { $_->{method} eq 'print_hold_slip' } @{ $req->available_actions };
+    };
+
+    is( $offered->('O_ITEM_SHIPPED'),    1, 'Offered once the item is shipped' );
+    is( $offered->('O_ITEM_IN_TRANSIT'), 1, 'Offered while the item comes back' );
+    is( $offered->('O_ITEM_REQUESTED'),  0, 'Not offered before shipping (Koha prints the slip)' );
+
+    my $result = $req->custom_capability( 'print_hold_slip', { illrequest_id => $req->id } );
+    is( $result->{value}->{has_hold}, 0, 'No hold linked' );
+
+    $plugin->add_or_update_attributes( { request => $req, attributes => { hold_id => 123 } } );
+    $result = $req->custom_capability( 'print_hold_slip', { illrequest_id => $req->id } );
+    is_deeply(
+        $result->{value},
+        {
+            has_hold => 1,
+            slip_url => '/api/v1/contrib/innreach/koha/ill_requests/' . $req->id . '/print_slips/HOLD_SLIP'
+        },
+        'The slip to print'
+    );
+    like( $result->{template}, qr{intra-includes/print_hold_slip\.inc$}, 'Shown with its template' );
 
     $schema->storage->txn_rollback;
 };

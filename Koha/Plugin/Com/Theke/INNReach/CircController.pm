@@ -36,8 +36,10 @@ use C4::Reserves qw(CanItemBeReserved);
 
 use Koha::Biblios;
 use Koha::Checkouts;
+use Koha::Holds;
 use Koha::Items;
 use Koha::Notice::Templates;
+use Koha::Old::Holds;
 use Koha::Patrons;
 
 use Koha::Database;
@@ -1419,25 +1421,51 @@ sub get_print_slip {
             ? 'ill'
             : 'circulation';
 
+        # Koha's own slips (e.g. HOLD_SLIP) are defined with the 'email' transport
+        my $transport =
+            Koha::Notice::Templates->search(
+            { module => $module, code => $print_slip_id, message_transport_type => 'print' } )->count
+            ? 'print'
+            : 'email';
+
+        my $tables = {
+            illrequests => $req->illrequest_id,
+            borrowers   => $req->borrowernumber,
+            biblio      => $req->biblio_id,
+            items       => $item_id,
+            branches    => $req->branchcode,
+        };
+
+        my $substitute = {
+            illrequestattributes => $illrequestattributes,
+            ill_bib_title        => $title  ? $title->value  : '',
+            ill_bib_author       => $author ? $author->value : '',
+            ill_full_metadata    => $metastring
+        };
+
+        # The request's hold, even when already filled (e.g. to reprint the
+        # HOLD_SLIP of a shipped item). Koha only finds current holds for
+        # [% hold %], so it is passed explicitly, also as [% reserve %] as used by
+        # the default HOLD_SLIP.
+        my $hold_id = $illrequestattributes->{hold_id};
+        my $hold    = $hold_id ? Koha::Holds->find($hold_id) // Koha::Old::Holds->find($hold_id) : undef;
+        if ($hold) {
+            $tables->{reserves}    = $hold->unblessed;
+            $tables->{branches}    = $hold->branchcode;
+            $tables->{biblioitems} = $hold->biblionumber;
+            $tables->{items}       = $hold->itemnumber // $item_id;
+            $substitute->{hold}    = $hold;
+            $substitute->{reserve} = $hold;
+        }
+
         my $slip = C4::Letters::GetPreparedLetter(
             module                 => $module,
             letter_code            => $print_slip_id,
             branchcode             => $req->branchcode,
-            message_transport_type => 'print',
+            message_transport_type => $transport,
             lang                   => $req->patron->lang,
-            tables                 => {
-                illrequests => $req->illrequest_id,
-                borrowers   => $req->borrowernumber,
-                biblio      => $req->biblio_id,
-                items       => $item_id,
-                branches    => $req->branchcode,
-            },
-            substitute => {
-                illrequestattributes => $illrequestattributes,
-                ill_bib_title        => $title  ? $title->value  : '',
-                ill_bib_author       => $author ? $author->value : '',
-                ill_full_metadata    => $metastring
-            }
+            tables                 => $tables,
+            substitute             => $substitute,
         );
 
         # / Koha::Illrequest->get_notice
