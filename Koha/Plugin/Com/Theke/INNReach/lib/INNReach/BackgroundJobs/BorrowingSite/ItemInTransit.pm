@@ -86,7 +86,7 @@ sub process {
 
     my $data = $self->decoded_data;
     $data->{messages}       = \@messages;
-    $data->{ill_request_id} = $args->{illrequest_id};
+    $data->{ill_request_id} = $args->{ill_request_id};
 
     return $self->finish($data);
 }

@@ -17,15 +17,19 @@
 
 use Modern::Perl;
 
-use Test::More tests => 3;
+use Test::More tests => 4;
 use Test::MockModule;
 use Test::Exception;
 use Test::Warn;
+use Test::MockObject;
+
+use HTTP::Response;
 
 use Koha::Database;
 
 use t::lib::Mocks;
 use t::lib::TestBuilder;
+use t::lib::Mocks::INNReach;
 
 # INN-Reach specific
 use Koha::Plugin::Com::Theke::INNReach;
@@ -196,6 +200,106 @@ subtest 'return_uncirculated() tests' => sub {
     is( Koha::Holds->find( $hold->id ),  undef,                        'Hold cancelled' );
     is( Koha::Items->find( $item->id ),  undef,                        'Virtual item deleted' );
     is( Koha::Biblios->find($biblio_id), undef,                        'Virtual record deleted' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'central server rejections (stale status) tests' => sub {
+
+    plan tests => 9;
+
+    $schema->storage->txn_begin;
+
+    my $library  = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $category = $builder->build_object( { class => 'Koha::Patron::Categories' } );
+    my $itemtype = $builder->build_object( { class => 'Koha::ItemTypes' } );
+
+    # dev_mode off, so the central server is called
+    my $p = t::lib::Mocks::INNReach->new(
+        {
+            library  => $library,
+            category => $category,
+            itemtype => $itemtype,
+            config   => { d2ir => { dev_mode => 0 } },
+        }
+    );
+    my $c = $p->borrowing_commands;
+
+    # Central rejects every request, listing the allowed actions in the header
+    my $allowed;
+    my $ua = Test::MockObject->new;
+    $ua->mock(
+        'post_request',
+        sub {
+            my $response = HTTP::Response->new(400);
+            $response->header( 'X-IR-Allowed-Circulation' => $allowed ) if defined $allowed;
+            $response->content('{"status":"failed","reason":"Circulation request not allowed"}');
+            return $response;
+        }
+    );
+    my $plugin_mock = Test::MockModule->new('Koha::Plugin::Com::Theke::INNReach');
+    $plugin_mock->mock( 'get_ua', sub { return $ua; } );
+
+    my $indexer_mock = Test::MockModule->new('Koha::SearchEngine::Zebra::Indexer');
+    $indexer_mock->mock( 'index_records', sub { } );
+
+    my $build_request = sub {
+        my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
+        my $item   = $builder->build_sample_item();
+        my $r      = $builder->build_object(
+            {
+                class => $ill_reqs_class,
+                value => {
+                    backend           => 'INNReach',
+                    status            => 'B_ITEM_RECEIVED',
+                    biblio_id         => $item->biblionumber,
+                    deleted_biblio_id => undef,
+                    completed         => undef,
+                    medium            => undef,
+                    orderid           => undef,
+                    borrowernumber    => $patron->id,
+                    branchcode        => $patron->branchcode,
+                }
+            }
+        );
+        $p->add_or_update_attributes(
+            {
+                request    => $r,
+                attributes => { centralCode => 'd2ir', itemBarcode => $item->barcode, trackingId => '123456789' }
+            }
+        );
+        return $r;
+    };
+
+    # return_uncirculated
+    my $r = $build_request->();
+
+    $allowed = 'RETURN UNCIRCULATED, ITEM IN TRANSIT';
+    throws_ok { $c->return_uncirculated($r) } 'INNReach::Ill::RequestFailed',
+        'return_uncirculated: rejected although allowed, error';
+
+    $allowed = undef;
+    throws_ok { $c->return_uncirculated($r) } 'INNReach::Ill::RequestFailed',
+        'return_uncirculated: rejected without allowed actions, error';
+    is( $r->get_from_storage->status, 'B_ITEM_RECEIVED', 'return_uncirculated: status unchanged after errors' );
+
+    $allowed = 'ITEM IN TRANSIT';
+    warning_like { $c->return_uncirculated($r) } qr/return_uncirculated rejected by central \(stale state\)/,
+        'return_uncirculated: central already past it, warning';
+    is( $r->get_from_storage->status, 'B_ITEM_RETURN_UNCIRCULATED', 'return_uncirculated: marked locally' );
+
+    # item_in_transit
+    $r = $build_request->();
+
+    $allowed = 'CLAIMS RETURNED, ITEM IN TRANSIT';
+    throws_ok { $c->item_in_transit($r) } 'INNReach::Ill::RequestFailed',
+        'item_in_transit: rejected although allowed, error';
+    is( $r->get_from_storage->status, 'B_ITEM_RECEIVED', 'item_in_transit: status unchanged after error' );
+
+    $allowed = 'FINAL CHECKIN';
+    warning_like { $c->item_in_transit($r) } qr/item_in_transit rejected by central \(stale state\)/,
+        'item_in_transit: central already past it, warning';
+    is( $r->get_from_storage->status, 'B_ITEM_IN_TRANSIT', 'item_in_transit: marked locally' );
 
     $schema->storage->txn_rollback;
 };

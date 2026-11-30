@@ -259,10 +259,23 @@ sub return_uncirculated {
                     }
                 );
 
-                INNReach::Ill::RequestFailed->throw(
-                    method   => 'return_uncirculated',
-                    response => $response
-                ) unless $response->is_success;
+                unless ( $response->is_success ) {
+
+                    # Auto-recover: central has already moved past this state
+                    # If RETURN UNCIRCULATED is not in the allowed list, central already processed it.
+                    my $allowed = $response->headers->header('X-IR-Allowed-Circulation') // '';
+                    if ( $allowed && $allowed !~ /RETURN UNCIRCULATED/i ) {
+                        warn sprintf(
+                            "[innreach] [ill_req=%s]\treturn_uncirculated rejected by central (stale state), marking as returned uncirculated locally. Allowed: %s",
+                            $request->id, $allowed
+                        );
+                    } else {
+                        INNReach::Ill::RequestFailed->throw(
+                            method   => 'return_uncirculated',
+                            response => $response
+                        );
+                    }
+                }
             }
 
             # Set the status first: cancelling the holds below calls the
