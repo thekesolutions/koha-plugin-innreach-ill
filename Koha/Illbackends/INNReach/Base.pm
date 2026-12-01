@@ -24,6 +24,8 @@ use Try::Tiny qw(catch try);
 
 use Koha::Database;
 
+use C4::Circulation qw(AddReturn);
+use C4::Context;
 use C4::Reserves qw(AddReserve);
 
 use Koha::Biblios;
@@ -174,7 +176,7 @@ sub status_graph {
             name           => 'Item shipped to borrowing library',
             ui_method_name => 'Ship item',
             method         => 'item_shipped',
-            next_actions   => [ 'O_PRINT_HOLD_SLIP' ],
+            next_actions   => [ 'O_PRINT_HOLD_SLIP', 'O_MARK_RETURNED' ],
             ui_method_icon => 'fa-send-o',
         },
         O_ITEM_RECEIVED_DESTINATION => {
@@ -335,6 +337,15 @@ sub status_graph {
 
         # Never set: offers 'Print hold slip' on lent items, to reprint the
         # HOLD_SLIP once the hold has been filled (Koha can't)
+        O_MARK_RETURNED => {    # never set: closes a shipped request whose item came back
+            prev_actions   => ['O_ITEM_SHIPPED'],
+            id             => 'O_MARK_RETURNED',
+            name           => 'Mark returned',
+            ui_method_name => 'Mark returned',
+            method         => 'mark_returned',
+            next_actions   => [],
+            ui_method_icon => 'fa-undo',
+        },
         O_PRINT_HOLD_SLIP => {
             prev_actions => [
                 'O_ITEM_SHIPPED',  'O_ITEM_RECEIVED_DESTINATION', 'O_ITEM_RECALLED', 'O_ITEM_CLAIMED_RETURNED',
@@ -911,6 +922,71 @@ sub return_uncirculated {
             status  => 'return_uncirculated_error',
             message => "$_",
             method  => 'return_uncirculated',
+            stage   => 'error',
+            value   => q{},
+        };
+    };
+}
+
+=head3 mark_returned
+
+Triggered by the 'Mark returned' action on a lent request in I<O_ITEM_SHIPPED>,
+whose item came back without the borrowing library receiving it. Checking such an
+item in checks it out again to the ILL partner, so after a confirmation this closes
+the request locally (I<O_ITEM_CHECKED_IN>) and checks the item in. The central
+server is not notified.
+
+=cut
+
+sub mark_returned {
+    my ( $self, $params ) = @_;
+
+    my $stage = $params->{other}->{stage} // q{};
+
+    return {
+        error   => 0,
+        status  => q{},
+        message => q{},
+        method  => 'mark_returned',
+        stage   => 'form',
+        value   => q{},
+    } unless $stage eq 'confirm';
+
+    my $request = $params->{request};
+
+    return try {
+        INNReach::Ill::InconsistentStatus->throw(
+            "Status is not correct: " . $request->status . " (expected O_ITEM_SHIPPED)" )
+            unless $request->status eq 'O_ITEM_SHIPPED';
+
+        my $item_id_attr = $request->extended_attributes->find( { type => 'itemId' } );
+        my $item         = $item_id_attr ? Koha::Items->find( $item_id_attr->value ) : undef;
+
+        Koha::Database->schema->storage->txn_do(
+            sub {
+                # Close the request first: the checkin hook then leaves the item checked in
+                $self->{plugin}->owning_commands->final_checkin( $request, { skip_api_request => 1 } );
+
+                AddReturn( $item->barcode, C4::Context->userenv->{branch} )
+                    if $item && $item->checkout;
+            }
+        );
+
+        return {
+            error   => 0,
+            status  => q{},
+            message => q{},
+            method  => 'mark_returned',
+            stage   => 'commit',
+            next    => 'illview',
+            value   => q{},
+        };
+    } catch {
+        return {
+            error   => 1,
+            status  => 'mark_returned_error',
+            message => "$_",
+            method  => 'mark_returned',
             stage   => 'error',
             value   => q{},
         };
