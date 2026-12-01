@@ -970,9 +970,10 @@ Hook that is called on biblio modification
 sub after_biblio_action {
     my ( $self, $args ) = @_;
 
+    # Koha passes the record in 'payload' (the top-level keys were removed in 25.11)
     my $action    = $args->{action};
-    my $biblio_id = $args->{biblio_id};
-    my $biblio    = $args->{biblio};
+    my $biblio_id = $args->{payload}->{biblio_id};
+    my $biblio    = $args->{payload}->{biblio};
 
     my $configuration   = $self->configuration;
     my @central_servers = $self->central_servers;
@@ -1036,9 +1037,10 @@ Hook that is caled on item modification
 sub after_item_action {
     my ( $self, $args ) = @_;
 
+    # Koha passes the item in 'payload' (the top-level keys are deprecated)
     my $action  = $args->{action};
-    my $item_id = $args->{item_id};
-    my $item    = $args->{item};
+    my $item_id = $args->{payload}->{item_id};
+    my $item    = $args->{payload}->{item};
 
     my $configuration   = $self->configuration;
     my @central_servers = $self->central_servers;
