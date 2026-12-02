@@ -50,7 +50,7 @@ BEGIN {
     unshift @INC, $path;
 }
 
-our $VERSION = "5.7.0";
+our $VERSION = "6.0.0";
 
 our $metadata = {
     name            => 'INN-Reach connector plugin for Koha',

@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [6.0.0] - 2026-12-02
 
 ### Changed
 - [#32] The minimum Koha version is now 24.05 (it was 22.11). The plugin's staff forms rely on Koha's CSRF protection for `cud-` operations, added in 24.05. The `plugin_content.innreach` data in notices needs Koha 25.05, which added the `notices_content` hook
