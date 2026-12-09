@@ -21,6 +21,8 @@
             [% CASE 'anonymous_patron_not_found' %]<span>The <a href="/cgi-bin/koha/admin/preferences.pl?op=search&searchfield=AnonymousPatron">AnonymousPatron</a> system preference points at patron '[% error.value | html %]', which does not exist. Anonymizing checkouts and holds will fail, aborting the checkin or hold transition, which also discards any work this plugin did in the same transaction.</span>
             [% CASE 'contribute_invalid_central_server' %]<span>Cannot contribute items: '[% error.value | html %]' is not a configured central server.</span>
             [% CASE 'contribute_no_mapped_itypes' %]<span>[<strong>[% error.central_server | html %]</strong>] Cannot contribute items: none of the requested item types are mapped in <strong>local_to_central_itype</strong>.</span>
+            [% CASE 'sync_agencies_invalid_central_server' %]<span>Cannot sync agencies: '[% error.value | html %]' is not a configured central server.</span>
+            [% CASE 'sync_agencies_failed' %]<span>[<strong>[% error.central_server | html %]</strong>] The agencies could not be synced with the central server.</span><pre>[% error.value | html %]</pre>
             [% CASE 'partners_category_privacy_never' %]<span>[<strong>[% error.central_server | html %]</strong>] The configured <strong>partners_category</strong> '[% error.value | html %]' has its default privacy set to <strong>never</strong>. Every virtual ILL patron created for this central server will have its checkouts and holds anonymized, which is rarely what you want for partner libraries. Change it <a href="/cgi-bin/koha/admin/categories.pl">here</a>.</span>
             [% END %]
         </div>
@@ -30,6 +32,12 @@
 [% IF contribute_job_id %]
     <div class="dialog message">
         <span>Contribution of the newly mapped items has been queued. You can follow its progress on the <a href="/cgi-bin/koha/admin/background_jobs.pl?op=view&amp;id=[% contribute_job_id | uri %]">job details page</a>. Items are sent to the central server by the INN-Reach task queue daemon.</span>
+    </div>
+[% END %]
+
+[% IF agencies_synced %]
+    <div class="dialog message">
+        <span>[<strong>[% agencies_synced.central_server | html %]</strong>] Agencies synced with the central server: [% agencies_synced.created | html %] new, [% agencies_synced.updated | html %] updated. They are listed on the central server's <strong>Agencies</strong> tab.</span>
     </div>
 [% END %]
 

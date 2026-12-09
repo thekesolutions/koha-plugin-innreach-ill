@@ -21,6 +21,7 @@
     .innreach-server .rule-values-cell { min-width: 25em; }
     .innreach-server .rule-values-select { display: none; width: 100%; }
     #servers .innreach-server { margin-bottom: 1.5em; }
+    .innreach-server .agencies-table { width: auto; margin-top: 1em; }
     #parse_error, #form_errors, #no_servers, #has_comments { display: none; }
 </style>
 
@@ -67,6 +68,50 @@
         <button type="submit" class="btn btn-primary" id="save_config">Save</button>
     </fieldset>
 </form>
+
+[%# Posted by the 'Sync agencies' buttons, which sit inside the form above %]
+<form id="sync_agencies_form" method="post">
+    <input type="hidden" name="class"          value="[% CLASS | html %]"/>
+    <input type="hidden" name="method"         value="configure"/>
+    <input type="hidden" name="view"           value="gui"/>
+    <input type="hidden" name="op"             value="cud-sync_agencies"/>
+    <input type="hidden" name="central_server" value=""/>
+    [% INCLUDE 'csrf-token.inc' %]
+</form>
+
+[%#
+    The agencies of each saved central server. Moved into the server's 'Agencies'
+    tab when the form is built. data-open-server names the tab to show on load.
+%]
+<div id="agencies_sources" hidden data-open-server="[% agencies_tab | html %]">
+    [% FOREACH central_server IN agencies.keys.sort %]
+        <div class="agencies-source" data-central-server="[% central_server | html %]">
+            [% IF agencies.$central_server.size %]
+                <table class="agencies-table">
+                    <thead>
+                        <tr><th>Local server</th><th>Agency code</th><th>Patron</th><th>Card number</th></tr>
+                    </thead>
+                    <tbody>
+                        [% FOREACH agency IN agencies.$central_server %]
+                            <tr>
+                                <td>[% agency.local_server | html %]</td>
+                                <td>[% agency.agency_id | html %]</td>
+                                [% IF agency.patron %]
+                                    <td><a href="/cgi-bin/koha/members/moremember.pl?borrowernumber=[% agency.patron_id | uri %]">[% agency.patron.surname | html %]</a></td>
+                                    <td>[% agency.patron.cardnumber | html %]</td>
+                                [% ELSE %]
+                                    <td colspan="2"><span class="text-danger">Patron [% agency.patron_id | html %] no longer exists.</span> Syncing the agencies creates a new one.</td>
+                                [% END %]
+                            </tr>
+                        [% END %]
+                    </tbody>
+                </table>
+            [% ELSE %]
+                <p>No agencies have been synced from this central server yet.</p>
+            [% END %]
+        </div>
+    [% END %]
+</div>
 
 [%# Option lists, cloned into the server forms by JS %]
 <template id="library_options">
@@ -156,6 +201,9 @@
                 </li>
                 <li class="nav-item" role="presentation">
                     <a class="nav-link" href="#__P___holds" data-innreach-tab role="tab">Holds</a>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <a class="nav-link" href="#__P___agencies" data-innreach-tab data-innreach-agencies-tab role="tab">Agencies</a>
                 </li>
                 <li class="nav-item" role="presentation">
                     <a class="nav-link" href="#__P___debug" data-innreach-tab role="tab">Debugging</a>
@@ -421,6 +469,15 @@
                             </li>
                         </ol>
                     </fieldset>
+                </div>
+
+                <div class="tab-pane" id="__P___agencies" role="tabpanel">
+                    <p class="agencies-unsaved">Save the configuration to see and sync this central server's agencies.</p>
+                    <div class="agencies-saved">
+                        <p class="hint">The libraries of the consortium (agencies) and the patrons that represent them when they request items from this library. They are synced from the central server every night.</p>
+                        <button type="button" class="btn btn-default sync-agencies"><i class="fa fa-refresh"></i> Sync agencies</button>
+                        <div class="agencies-list"></div>
+                    </div>
                 </div>
 
                 <div class="tab-pane" id="__P___debug" role="tabpanel">
@@ -911,6 +968,18 @@
                 setup_rule_editor( $(this), get_path(data, $(this).data('rule')) );
             });
 
+            // Only saved central servers have agencies. attr(), as data() turns '123' into a number
+            var $agencies = $('#agencies_sources .agencies-source').filter(function () {
+                return name && $(this).attr('data-central-server') === name;
+            });
+            if ( $agencies.length ) {
+                $server.data('saved-name', name);
+                $server.find('.agencies-list').append($agencies);
+                $server.find('.agencies-unsaved').hide();
+            } else {
+                $server.find('.agencies-saved').hide();
+            }
+
             $('#servers').append($server);
             // Queued after Koha's js/select2.js ready handler, which runs .select2() on every
             // '.select2' element: started before it, our boxes (class 'select2') would be wrapped again
@@ -1122,8 +1191,8 @@
             $(this).html( show ? '<i class="fa fa-eye-slash"></i> ' + "Hide" : '<i class="fa fa-eye"></i> ' + "Show" );
         });
 
-        $('#innreach_form').on('submit', function (e) {
-            var errors = [];
+        // The configuration the form holds, as YAML
+        function form_configuration(errors) {
             var result = {};
             var order  = [];
 
@@ -1135,14 +1204,38 @@
                 result[server.name] = server.data;
             });
 
+            return order.length ? to_yaml(result, order, indent) : '';
+        }
+
+        $('#innreach_form').on('submit', function (e) {
+            var errors = [];
+            var yaml   = form_configuration(errors);
+
             show_errors(errors);
             if ( errors.length ) {
                 e.preventDefault();
                 return false;
             }
 
-            $('#configuration').val( order.length ? to_yaml(result, order, indent) : '' );
+            $('#configuration').val(yaml);
         });
+
+        // Syncing reloads the page, so warn before dropping unsaved changes
+        var loaded_configuration = form_configuration([]);
+        $('#servers').on('click', '.sync-agencies', function () {
+            if ( form_configuration([]) !== loaded_configuration
+              && !confirm( "The configuration has unsaved changes, which will be lost. Sync the agencies anyway?" ) ) return;
+            $('#sync_agencies_form input[name="central_server"]').val( $(this).closest('.innreach-server').data('saved-name') );
+            $(this).prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> ' + "Syncing agencies...");
+            $('#sync_agencies_form').submit();
+        });
+
+        // After a sync, show the agencies of that central server
+        var open_server = $('#agencies_sources').attr('data-open-server');
+        if ( open_server ) {
+            $('#servers .innreach-server').filter(function () { return $(this).data('saved-name') === open_server; })
+                .find('[data-innreach-agencies-tab]').trigger('click');
+        }
     });
 </script>
 
