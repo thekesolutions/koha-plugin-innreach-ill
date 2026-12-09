@@ -119,6 +119,8 @@ sub configure {
     my $contribute_job_id;
     my @contribute_errors;
     my $not_saved;
+    my $agencies_synced;
+    my $agencies_tab;
 
     if ( $op eq 'cud-save' ) {
 
@@ -166,6 +168,30 @@ sub configure {
         } else {
             push @contribute_errors, { code => 'contribute_invalid_central_server', value => $central_server };
         }
+    } elsif ( $op eq 'cud-sync_agencies' ) {
+
+        my $central_server = $cgi->param('central_server') // q{};
+
+        if ( any { $_ eq $central_server } eval { $self->central_servers } ) {
+            $agencies_tab = $central_server;
+
+            my $result = eval { $self->sync_agencies($central_server) };
+            if ( ref $result eq 'HASH' ) {
+                my %count = ( created => 0, updated => 0 );
+                foreach my $agencies ( values %{$result} ) {
+                    $count{ $_->{status} }++ for values %{$agencies};
+                }
+                $agencies_synced = { central_server => $central_server, %count };
+            } else {
+
+                # The message, without where it was thrown
+                my $error = "$@" =~ s/ at \S+ line \d+\.?\n?\z//r;
+                push @contribute_errors,
+                    { code => 'sync_agencies_failed', central_server => $central_server, value => $error };
+            }
+        } else {
+            push @contribute_errors, { code => 'sync_agencies_invalid_central_server', value => $central_server };
+        }
     }
 
     # Invalid YAML must not break the page, or it couldn't be fixed from here
@@ -179,7 +205,13 @@ sub configure {
         configuration         => $not_saved // $self->retrieve_data('configuration'),
         pending_contributions => $pending_contributions,
         contribute_job_id     => $contribute_job_id,
-        frameworks            => [ Koha::BiblioFrameworks->search( {}, { order_by => ['frameworktext'] } )->as_list ],
+        agencies_synced       => $agencies_synced,
+        agencies_tab          => $agencies_tab,
+
+        # Shown on each central server's 'Agencies' tab
+        agencies => { map { $_ => $self->agencies( { central_server => $_ } ) } eval { $self->central_servers } },
+
+        frameworks => [ Koha::BiblioFrameworks->search( {}, { order_by => ['frameworktext'] } )->as_list ],
 
         # Contribution rules are conditions on the items table
         item_columns => [ sort Koha::Database->new->schema->source('Item')->columns ],
@@ -2346,6 +2378,36 @@ sub sync_agencies {
     }
 
     return $result;
+}
+
+=head3 agencies
+
+    my $agencies = $plugin->agencies( { central_server => $central_server } );
+
+Returns the agencies of I<central_server> recorded in the I<agency_to_patron> table
+(see L</sync_agencies>), sorted by local server and agency code. Each one is a hashref
+with I<local_server>, I<agency_id>, I<patron_id> and I<patron>, the Koha::Patron
+the agency maps to (undef if the patron no longer exists).
+
+=cut
+
+sub agencies {
+    my ( $self, $args ) = @_;
+
+    my $agency_to_patron = $self->get_qualified_table_name('agency_to_patron');
+
+    my $rows = C4::Context->dbh->selectall_arrayref(
+        qq{
+        SELECT local_server, agency_id, patron_id
+        FROM   $agency_to_patron
+        WHERE  central_server=?
+        ORDER BY local_server, agency_id
+    }, { Slice => {} }, $args->{central_server}
+    );
+
+    $_->{patron} = Koha::Patrons->find( $_->{patron_id} ) for @{$rows};
+
+    return $rows;
 }
 
 =head3 get_ill_request_from_attribute
