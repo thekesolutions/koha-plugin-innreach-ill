@@ -32,14 +32,18 @@ use t::lib::Mocks;
 use t::lib::TestBuilder;
 use t::lib::Mocks::INNReach;
 
+t::lib::Mocks::mock_preference( 'RESTBasicAuth', 1 );
+
+# Start the REST app first: it loads every plugin on the plugin path, and some
+# (e.g. RapidoILL) open a new database connection when loaded. A schema or
+# TestBuilder taken before that would hold the old connection, and the rows it
+# creates inside the test transaction would be invisible to Koha::Objects.
+my $t = Test::Mojo->new('Koha::REST::V1');
+
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
 
 my $ill_reqs_class = 'Koha::ILL::Requests';
-
-t::lib::Mocks::mock_preference( 'RESTBasicAuth', 1 );
-
-my $t = Test::Mojo->new('Koha::REST::V1');
 
 # get_template_and_user handles the session, which ends the test transaction.
 # The plugin's template path is relative when the plugin is loaded through a
